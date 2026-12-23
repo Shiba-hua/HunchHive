@@ -324,17 +324,28 @@ class ExternalReviewTests(_Fixture):
             self.assertEqual(run("dsh", oversized, approved=True)["reason"], "packet_too_large")
             invoke.assert_not_called()
 
-        for body, reason in (
-            ("import os\nos.write(1, b'x' * (256 * 1024 + 1))\n", "invalid_bridge_response"),
-            ("import time\ntime.sleep(60)\n", "bridge_timeout"),
-            ("import sys\nprint('private', file=sys.stderr)\nsys.exit(1)\n", "bridge_failed"),
-            ("", "invalid_bridge_response"),
+        # Process startup uses part of the end-to-end deadline. These cases
+        # check response classification, not how quickly the OS starts Python.
+        for case, body, reason in (
+            ("overflow", "import os\nos.write(1, b'x' * (256 * 1024 + 1))\n", "invalid_bridge_response"),
+            ("exit", "import sys\nprint('private', file=sys.stderr)\nsys.exit(1)\n", "bridge_failed"),
+            ("empty", "", "invalid_bridge_response"),
         ):
-            with self.subTest(reason=reason):
+            with self.subTest(case=case, reason=reason):
                 self.write_bridge(body)
-                result = self.approved_run(timeout=1)
+                result = self.approved_run(timeout=10)
                 self.assertEqual(result["reason"], reason)
                 self.assertEqual(result["text"], "")
+
+    def test_one_second_deadline_interrupts_slow_bridge(self):
+        self.configure()
+        self.write_bridge("import time\ntime.sleep(60)\n")
+        result = self.approved_run(timeout=1)
+        self.assertEqual(result["reason"], "bridge_timeout")
+        self.assertEqual(result["text"], "")
+        task = self.hive.get(self.pid)["tasks"][result["id"]]
+        self.assertEqual(task["timeout"], 1)
+        self.assertTrue(task["local_exit"])
 
     def test_import_preserves_response_and_optional_model(self):
         text = "  The evidence does not support the stronger claim.\n"
