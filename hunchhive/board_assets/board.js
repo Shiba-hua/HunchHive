@@ -455,6 +455,8 @@ function team(project, selected) {
       || (legacyRequest ? task.model.slice(0, -requestSuffix.length) : null);
     const observed = task.actual_model || (legacyRequest ? null : task.model);
     if (observed) labeled(meta, "实际模型", observed);
+    if (!observed && task.identity === "unverified") labeled(meta, "实际模型", "回执未报告");
+    if (task.identity === "mismatch") meta.append(badge("模型不符"));
     if (requested) labeled(meta, "请求模型", requested);
     if (task.valid === false) meta.append(badge("invalid"));
     if (task.lead) meta.append(relatedLead(project, task.lead));
@@ -870,6 +872,31 @@ function reviewPanel(project, lead) {
   return [review, grades];
 }
 
+function selectionView(lead) {
+  const data = list(lead.decisions).findLast(item => item.selection)?.selection;
+  const snapshot = lead.selection;
+  const section = pane("遴选依据");
+  const line = (title, text) => {
+    const row = node("div", "record-meta");
+    labeled(row, title, text || "尚未判断");
+    section.append(row);
+  };
+  const names = {known:"已知", member:"新成员", variant:"新变体", new:"新类别", unknown:"未能确定"};
+  line("影响", list(snapshot.impact).map(g => g.task + " · 科学 " + g.scientific + " / 工程 " + g.technical).join("　"));
+  line("主观成立概率", list(snapshot.subjective_chance).map(g => g.task + " · " + count(100*g.probability) + "%").join("　"));
+  line("新颖性", list(snapshot.novelty).map(g => known(names, g.answer.novelty)).join("、"));
+  const q = snapshot.evidence_quality;
+  if (q) {
+    line("证据质量", "原始依据 " + list(q.evidence).length + " 项 · 独立核查 " +
+      list(q.checks).length + " 份 · 记录的异议 " + (list(q.contrary).length + list(q.external_challenges).length) + " 项");
+    for (const check of list(q.contrary)) section.append(node("p", "prose", check.task + " · " + check.answer.summary));
+  }
+  for (const review of list(snapshot.human_appraisals))
+    line("研究者评价", review.rationale);
+  if (data) line("遴选时记录", data.id + " · v" + data.version + " · 保留当时的 " + list(data.independent_reviews).length + " 份核查");
+  return section;
+}
+
 function leadView(project, leadId) {
   if (!leadId) {
     const content = pane("线索索引");
@@ -919,7 +946,9 @@ function leadView(project, leadId) {
   action.append(node("p", "prose",
     "请继续查看 HunchHive 项目「" + project.id + "」的线索「" + lead.id
     + "」，列出当前证据、待检验问题和资源缺口。"));
-  content.append(header, claim, decisionPanel(project, lead), evidence, ...reviewPanel(project, lead), resources);
+  content.append(header, claim, decisionPanel(project, lead));
+  if (lead.selection) content.append(selectionView(lead));
+  content.append(evidence, ...reviewPanel(project, lead), resources);
   if (lead.card) content.append(cardView(lead.card));
   content.append(action);
   return content;

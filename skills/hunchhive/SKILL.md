@@ -17,13 +17,13 @@ description: Investigate a researcher's intuition about AI using verifiable mate
 {"question":"<研究者原话>","budget":{"max_workers":1,"max_calls":1,"max_minutes":1,"max_gpus":0,"max_gpu_hours":0},"validation":{"gpus":null,"gpu_hours":null,"hours":null,"assets":null}}
 ```
 
-按真实授权填写，未获准时不用 GPU。调查预算的分钟按运行墙钟累计，暂停不计时。一次调用指通过本工具派出的一次独立工作，失败也占用名额。研究者若规定了总计费上限而当前接口不能核实，不承诺能按金额控制。总并发至多 128，另受宿主和用户上限约束。模型能力、可访问渠道和实际任务决定分配。重复核对优先节省，给强模型保留直接观察原始记录的机会。不能自动更换用户指定的模型。新委托只缺资料时，主动去找。
+按真实授权填写，未获准时不用 GPU。调查预算的分钟按运行墙钟累计，暂停不计时。一次调用指通过本工具派出的一次独立工作，失败也占用名额。研究者若规定了总计费上限而当前接口不能核实，不承诺能按金额控制。总并发至多 128，另受宿主和用户上限约束。模型能力、可访问渠道和实际任务决定分配。重复核对优先节省，给强模型保留直接观察原始记录的机会。不能自动更换用户指定的模型。新委托只缺资料时，主动去找。用 `post` 登记查找时间、检索范围、找到的可用资料、排除理由、原件位置和选取依据。无法追溯的部分保持未核实，不要事后补写成当时的检索记录。
 
 ## 找到可观察的材料
 
 通过当前 Codex 获准的搜索、官方文档、数据仓库和本地文件找到与直觉有关的公开材料。回到第一手版本，核对版本、权利、时间和撤回状态，记录实际查到的依据。尽量取得记录本身，不能用搜索摘要替代。允许跨项目追查。研究者没有指定方向的部分保持开放。材料如何分块、隐藏哪些元数据、还原原始位置的办法及选择局限要可复查。
 
-用 `hh source P001 元数据.json 原始快照 [--view 观察片段.txt] [--masked]` 逐份登记。快照与派生材料保留在本地。元数据必填 `name uri version license verification access status kind`。用 HTTPS 永久链接或 URN，明确版本和实际用权依据。`access` 取 `public`、`authorized`（另有传给当前 Codex 的许可）或 `local`（禁止派给模型）。`status` 取 `active`、`unknown`、`withdrawn`、`retracted`。只有核实可用的材料可标 active。无法确认的先隔离。派生物可用 `parents` 数组指向上游材料。提供视图时填写 `transformation`，记录抽取和脱敏办法，去身份后方可加 `--masked`。不把敏感信息、凭据或未经许可的记录传给任何模型。必要时生成可复查且获准的文本视图。读取档案时按 `hh show P001 S001` 的 raw 或 view 指纹查 `工作区/blobs/指纹`，先校验。
+用 `hh source P001 元数据.json 原始快照 [--view 观察片段.txt] [--masked]` 逐份登记。快照与派生材料保留在本地。元数据必填 `name uri version license verification access status kind`。用 HTTPS 永久链接或 URN，明确版本和实际用权依据。`access` 取 `public`、`authorized`（另有传给当前 Codex 的许可）或 `local`（禁止派给模型）。`status` 取 `active`、`unknown`、`withdrawn`、`retracted`。只有核实可用的材料可标 active。无法确认的先隔离。派生物可用 `parents` 数组指向上游材料。提供视图时填写 `transformation`，记录抽取和脱敏办法，原件和视图必须不同，去身份后方可加 `--masked`。受限原件及其视图的重复内容不会因改名而扩大权限。确有新授权时由研究者明确确认后才可附加 `--human --authorization 本次独立授权凭据文件`，文件内容另行私存，系统保存其指纹。不把敏感信息、凭据或未经许可的记录传给任何模型。必要时生成可复查且获准的文本视图。读取档案时按 `hh show P001 S001` 的 raw 或 view 指纹查 `工作区/blobs/指纹`，先校验。
 
 - 直接观察用 `kind=raw` 的匿名视图。观察者只能见到材料，不给预设解释、样本来源、工具或分析结论。保留其自己的兴趣判断，允许一条线索也没有。初读之后由其他智能体解开来源并核对。
 - 重新检查已有分析可用 `kind=analysis`。如实提供前人做过什么，观察哪些具体记录仍不易解释。
@@ -40,16 +40,16 @@ description: Investigate a researcher's intuition about AI using verifiable mate
 ```
 
 - 初读选 `observer`、`revisit` 或 `compare`，对应三种入口。看完原始材料后先留存没有经过解释的观察和位置。安排协调者 `coordinator` 决定哪些问题值得下一次调查，领队 `captain` 深入追查，工具开发者 `tool-builder` 可以贡献程序设计。普通派工可给出 `focus`、`messages` 讨论编号和 `parents` 任务编号，以共享原工作。研究过程中可以用 `hh post P001 内容 --sources S001` 交换消息，加 `--lead HH-001` 关联线索，`--reply M001` 回复某条讨论，加 `--task T0001` 转发该任务的原话。`hh share P001 P002 S001` 让另一项委托使用公开材料和上游出处。要接续另一项调查的观察，可把获准共享的报告登记为有上游出处的材料。
-- `hh propose P001 线索.json` 登记可解释的现象和目前的判断。必填 `title claim test evidence options`。证据是 `{"source":"S001","locator":"<原始位置>","text":"<观察>"}` 对象数组。`origin` 列出上游任务号。`kind` 可为 `conjecture` 或 `invention`。数值主张写 `requires_measurement=true`。如有直接实验，`direct` 填相应的 `kind=experiment` 材料编号并列入证据。保留竞争性解释和反例，允许推翻或缩小主张。是否需要在推荐前继续调查或试验，由证据缺口和预算决定。
-- `test` 说明哪项观察会改变判断。`options` 列出检验办法，每项含 `name gpus gpu_hours hours assets sufficient`。用真实总量，卡时与墙钟分开。只能检验部分主张时写 `sufficient=false` 并说明可支持的范围。`rationale` 交代资源估算。未调查写 null，确实没有办法写空数组。未核实条件继续查；超出能力且无可行替代办法则不推荐。另可用 `hh assess` 核对 `limits` 与 `options`。需计算时先 `hh reserve P001 申请.json`，给出 `purpose sources gpus minutes permission`。此举只预留额度。仍须遵守硬件使用规则、调度器和清理责任。验明退出后用 `hh release P001 J001 实际卡时 凭据说明` 结算。
-- 独立核查派工对象增加 `"lead":"HH-001","version":1`，填写准确版本。资料员 `librarian` 对照已查阅且核实有效的 `kind=paper` 原始文献，记录具体位置、搜索范围和新颖性类别。同行 `peer-reviewer` 检验推断。按需要请 `red-team` 找反例、`auditor` 复核数字和引用、`safety-reader` 检查是否可公开。`re-measurer` 只给原始记录的 `sources` 与不含答案的中性 `focus`，自行复算。注意独立核对视图与原件的对应。论据不足时继续查或搁置。`grave-digger` 可持新材料重查旧案。
-- `mock-grader` 在彼此隔离的上下文中评两至三次。只传角色、版本、线索号和运行配置。系统抽取主张和观察。先检查其中没有作者、模型身份和既有评分。可选 `calibration` 仅接受另行去身份的真实人工评分样例编号，类型 `human-calibration`。未提供要如实说明。每次假定观察所能支持的最广主张成立，对科学意义和工程用途各给 1 至 5 分，取高者。保留理由、成立可能性和每次原分。高分优先审阅，结合证据质量、新颖性和不确定性遴选。
-- `hh show P001 HH-001 --history` 追查版本。修改用 `hh revise P001 HH-001 1 新线索.json 原因`。版本变更后需重新核查。重复线索用 `hh merge P001 HH-001 HH-002 理由` 归并，`unmerge` 同参数撤回。不要抹掉不利证据。只在用户逐项允许后向外审发送明确脱敏的三字段包，失败意见不算完成。
+- `hh propose P001 线索.json` 登记可解释的现象和目前的判断。必填 `title claim test evidence options`。证据是 `{"source":"S001","locator":"<原始位置>","text":"<观察>"}` 对象数组。`origin` 列出上游任务号。`kind` 可为 `conjecture` 或 `invention`。数值主张写 `requires_measurement=true`，逐量登记 `measurements`。每项含从零起算的 `evidence` 序号，`metric scope unit` 三个无答案文本字段、正整数分母 `denominator`（无分母用 null）、已写在证据原句中的数值 `value` 与非负绝对容差 `tolerance`。容差非零用 `precision` 说明采用的精度。证据分类 `kind` 仅在确实为纯推导或定性说明时才写 `derivation` 或 `qualitative`。如有直接实验，`direct` 填相应的 `kind=experiment` 材料编号并列入证据。保留竞争性解释和反例，允许推翻或缩小主张。是否需要在推荐前继续调查或试验，由证据缺口和预算决定。
+- `test` 说明检验方法，`falsifier` 说明哪项观察会推翻判断。`options` 列出检验办法，每项含 `name gpus gpu_hours hours assets sufficient`。用真实总量，卡时与墙钟分开。只能检验部分主张时写 `sufficient=false` 并说明可支持的范围。`rationale` 交代资源估算。未调查写 null，确实没有办法写空数组。未核实条件继续查；超出能力且无可行替代办法则不推荐。另可用 `hh assess` 核对 `limits` 与 `options`。需计算时先 `hh reserve P001 申请.json`，给出 `purpose sources gpus minutes permission`。此举只预留额度。仍须遵守硬件使用规则、调度器和清理责任。验明退出后用 `hh release P001 J001 实际卡时 凭据说明` 结算。
+- 独立核查派工对象增加 `"lead":"HH-001","version":1`，填写准确版本。资料员 `librarian` 对照已查阅且核实有效的 `kind=paper` 原始文献，记录具体位置、搜索范围和新颖性类别。同行 `peer-reviewer` 检验推断。有必要时请 `red-team` 找反例、`safety-reader` 检查是否可公开。正式提名前用 `auditor` 对本版全文逐项核实标题、主张、证据、推翻条件、定量覆盖和实验证据，不得把未验证的效果写成结果。`re-measurer` 只给原始记录的 `sources` 与不含答案的中性 `focus`，自行复算。复测工作者只收到指标、范围、单位和中性问题及原始材料，独立返回数值和分母。核对视图和原件及字段映射。复算完成不表示与主张一致，查看 `comparison`。同口径冲突须保留，未能比对时不能提名。论据不足时继续查或搁置。`grave-digger` 可持新材料重查旧案。
+- `mock-grader` 在彼此隔离的上下文中评两至三次。先以中性措辞写清可被证据支持的主张，剔除对评审的暗示，再只传角色、版本、线索号和运行配置。系统抽取主张和观察。先检查其中没有作者、模型身份和既有评分。可选 `calibration` 仅接受另行去身份的真实人工评分样例编号，类型 `human-calibration`。未提供要如实说明。每次假定观察所能支持的最广主张成立，对科学意义和工程用途各给 1 至 5 分，取高者。保留理由、成立可能性和每次原分。高分优先审阅。用 `hh slate P001` 同时比较影响、属实可能性、新颖性、证据质量和人类评价，记录每次取舍的具体理由。研究者另作独立评分时用 `hh appraise P001 HH-001 1 文件 --human` 记录原话。受控抽检需要复查高分项和抽样低分项，保留选择规则与独立任务，用 `record-audit` 登记。
+- `hh show P001 HH-001 --history` 追查版本。修改用 `hh revise P001 HH-001 1 新线索.json 原因`。版本变更后需重新核查。重复线索用 `hh merge P001 HH-001 HH-002 理由` 归并，`unmerge` 同参数撤回。不要抹掉不利证据。只在用户逐项允许后向外审发送明确脱敏的三字段包，失败意见不算完成。外审从 `hh external-preview P001 HH-001 1 渠道` 开始，须逐次核对材料和具体版本并取得用户批准，许可不能重用。用户核实答复后用 `hh adjudicate P001 HH-001 1 回执号 no-objection或challenge 原因 --human` 登记处置。不明发送状态须核实本机和服务端后由用户确认结算。
 - `hh decide P001 HH-001 1 决定 理由`。决定可为 `nominate`、`hold`、`reject`、`reopen`。通过核查仍为候选。只有研究者明确表示的决定可加 `--human`。研究者同意后才可 `endorse`；已有直接实验证据并获确认才可 `finding`。人类追问按原话 `post --human`。不得代研究者同意。
 
 ## 交付
 
-用 `card` 记录正文，先取稳定编号，完成文章后随线索修订，再对该版送审。`hh check-card 文件` 只查结构。正文纯文本，参考文献按篇从 [1] 起编号。标题以主张为中心。交代现有认识与异常、若成立会改变什么。摘要先讲清原始观察和推断，再单独为主图写图注。每项证据有自己的小标题和限度，图就近指向具体论断，图注交代比较对象和测量口径。后续问题交代怎样检验，以及什么观察会改变解释。按实际证据选择可选项目。
+用 `card` 记录正文，先取稳定编号，完成文章后随线索修订，再对该版送审。`hh check-card 文件` 只查结构。正文纯文本，参考文献按篇从 [1] 起编号。正式提案统一用所审标题。摘要包含 `claim` 核心句，后续问题包含 `test` 和 `falsifier` 原句。每项登记的观察原句都出现在对应证据段中，数据或文献项含该材料永久链接和 `locator` 位置。每个证据段必须有登记依据。实验、进展栏仅在取得直接证据时填写，并在该栏写入所据的实验观察原句。标题以主张为中心。交代现有认识与异常、若成立会改变什么。摘要先讲清原始观察和推断，再单独为主图写图注。每项证据有自己的小标题和限度，图就近指向具体论断，图注交代比较对象和测量口径。后续问题交代怎样检验，以及什么观察会改变解释。按实际证据选择可选项目。
 
 ```json
 {"id":"HH-001","chapter":"<章节>","title":"<同线索标题>","kind":"conjecture","status":"candidate","significance":"<意义>","summary":["<观察>","<猜想>"],"evidence":[{"title":"<具体子主张>","body":["<证据和局限 [1]>"],"provenance":{"data":"<材料>","inputs":"<输入>","method":"<方法>","outputs":"<结果>"}}],"limitations":[],"followups":[{"question":"<问题>","body":"<检验>"}],"references":[{"text":"<出处>","url":"<已核实链接>"}],"data":[],"disclosure":"","figures":[]}

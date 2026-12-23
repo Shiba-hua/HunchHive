@@ -2,6 +2,7 @@
 
 from .typeset import EQUATIONS, library, outside_math
 from . import plots
+from hashlib import file_digest, sha256
 from html import escape
 import json
 from pathlib import Path
@@ -174,16 +175,23 @@ def validate_card(card: dict) -> None:
     _check(re.fullmatch(r"HH-[0-9]{3,32}", card["id"]), "id", "须为 HH- 加至少三位数字")
     _check(card["kind"] in _KIND, "kind", "类型无效")
     _check(card["status"] in _STATUS, "status", "状态无效")
+    optional = {"evidence": ("provenance",), "data": ("links",)}
     for key, fields in (("references", "text url"), ("data", "title body url"),
                         ("evidence", "title body"), ("followups", "question body")):
         for i, item in _array(card[key], key, empty=True):
             path = f"{key}[{i}]"
-            _record(item, fields, path, ("provenance",) if key == "evidence" else ())
+            _record(item, fields, path, optional.get(key, ()))
             if "url" in item:
                 _url(item["url"], path + ".url")
             for field in ("title", "text", "question"):
                 if field in item:
                     _text(item[field], path + "." + field)
+            if "links" in item:
+                for j, link in _array(item["links"], path + ".links"):
+                    locator = f"{path}.links[{j}]"
+                    _record(link, "title url", locator)
+                    _text(link["title"], locator + ".title")
+                    _url(link["url"], locator + ".url")
 
     def prose(value, path, blank=False):
         _text(value, path, blank=blank)
@@ -245,11 +253,12 @@ def _roman(n):
     return result
 
 
-def _table(headers, rows):
+def _table(headers, rows, *, caption=""):
     head = "".join(f'<th scope="col">{escape(cell)}</th>' for cell in headers)
     body = "".join("<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in row)
                    + "</tr>" for row in rows)
-    return f'<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+    label = f"<caption>{escape(caption)}</caption>" if caption else ""
+    return f'<table>{label}<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
 
 
 def _label_width(value):
@@ -372,7 +381,9 @@ def _chart(fig):
         rows = [[label] + [str(s["values"][i]) for s in series] for i, label in enumerate(fig["labels"])]
     return (f'<picture class="stat"><source media="(max-width: 650px)" srcset="assets/{plots.name(fig, True)}">'
             f'<img alt="{escape(fig["title"])}" src="assets/{plots.name(fig)}"></picture>'
-            '<details class="numbers"><summary>查看数值</summary>' + _table(head, rows) + '</details>')
+            '<details class="numbers"><summary>查看数值</summary>'
+            '<div class="numbers-scroll" role="region" aria-label="绘图数值" tabindex="0">'
+            + _table(head, rows, caption=f"绘图数值（{len(rows)} 行）") + '</div></details>')
 
 
 def _figure_html(fig, n, cite):
@@ -426,7 +437,10 @@ def _page(title, body, chapters, timestamp, chapter=0, entry=""):
 <button class="search js" aria-haspopup="dialog">搜索全部条目</button>
 </header>
 {body}
-<footer><a href="index.html">HunchHive　/　目录 I</a><span>{escape(timestamp)}</span><a href="#top">回到顶部 ↑</a></footer>
+<footer><a href="index.html">HunchHive　/　目录 I</a>
+<div class="snapshot"><p><!-- snapshot -->{f' · {escape(timestamp)}' if timestamp else ''}</p>
+<p>状态以导出时为准。来源撤回后，相关条目的状态可能失效。</p></div>
+<a href="#top">回到顶部 ↑</a></footer>
 <dialog id="search" aria-label="搜索全部条目">
 <div class="query"><button aria-label="关闭搜索">×</button><input type="search" placeholder="搜索标题、正文或编号" aria-label="搜索标题、正文或编号"></div>
 <p role="status"></p><ol></ol>
@@ -634,7 +648,8 @@ def _entry(card, n, chapter, pager, timestamp, related):
                     f'<span>{len(card[key])} {unit}</span></summary><ol>')
         for i, item in enumerate(card[key], 1):
             if key == "data":
-                body.append(f'<li>{_external(item["url"], item["title"])}<p>{cite(item["body"])}</p>'
+                links = "".join(" · " + _external(link["url"], link["title"]) for link in item.get("links", ()))
+                body.append(f'<li>{_external(item["url"], item["title"])}{links}<p>{cite(item["body"])}</p>'
                             f'<div class="address"><code>{escape(item["url"])}</code>'
                             f'<button class="copy js" aria-label="复制数据链接 {i}">复制链接</button>'
                             '<span role="status"></span></div></li>')
@@ -682,6 +697,8 @@ def render_catalog(cards: list[dict], dest: Path, *, title: str = "HunchHive", t
     """Export to a fresh directory. Reading order follows the first appearance of each chapter."""
     _text(title, "title")
     _text(timestamp, "timestamp", blank=True)
+    display_time = re.sub(r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)\.\d+(?=Z$|[+-]\d\d:\d\d$|$)",
+                          r"\1", timestamp)
     chapters = {}
     ids = set()
     for _, card in _array(cards, "cards", empty=True):
@@ -729,13 +746,15 @@ def render_catalog(cards: list[dict], dest: Path, *, title: str = "HunchHive", t
         (assets / "math.css").write_text(css, encoding="utf-8")
         (assets / "math.js").write_text(script, encoding="utf-8")
 
+    pages = {}
+
     def save(name, heading, body, chapter=0, entry=""):
-        page = _page(heading, body, chapters, timestamp, chapter, entry)
+        page = _page(heading, body, chapters, display_time, chapter, entry)
         if math:
             page = page.replace("style-src 'self';", "style-src 'self'; style-src-attr 'unsafe-inline'; font-src data:;", 1)
             page = page.replace("</head>", '<link rel="stylesheet" href="assets/math.css">\n'
                                 '<script defer src="assets/math.js"></script>\n</head>', 1)
-        (dest / f"{name}.html").write_text(page, encoding="utf-8")
+        pages[f"{name}.html"] = page
 
     ordered = [c for group in chapters.values() for c in group]
     search = [[_address(c), c["title"], c["chapter"], _description(c),
@@ -757,7 +776,17 @@ def render_catalog(cards: list[dict], dest: Path, *, title: str = "HunchHive", t
         for n, card in enumerate(group, 1):
             related = [c for c in group if c is not card][:3]
             pager = _pager(partitions[category], positions[category], "项")
-            body = _entry(card, n, i, pager, timestamp, related)
+            body = _entry(card, n, i, pager, display_time, related)
             save(_address(card), card.get("article_title", card["title"]), body, i, f'{_KIND[card["kind"]]} {_roman(n)}')
             positions[category] += 1
+
+    # Fingerprint the rendered copy before inserting its own identifier.
+    manifest = {name: sha256(page.encode("utf-8")).hexdigest() for name, page in pages.items()}
+    for asset in assets.iterdir():
+        with asset.open("rb") as stream:
+            manifest[f"assets/{asset.name}"] = file_digest(stream, "sha256").hexdigest()
+    version = sha256(json.dumps(manifest, sort_keys=True).encode("utf-8")).hexdigest()
+    stamp = f'快照 <code title="SHA-256 {version}">{version[:12]}</code>'
+    for name, page in pages.items():
+        (dest / name).write_text(page.replace("<!-- snapshot -->", stamp, 1), encoding="utf-8")
     return dest / "index.html"

@@ -1,13 +1,19 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
+import threading
+import time
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from hunchhive import external
+from hunchhive import controls, dispatch, external
+from hunchhive.__main__ import execute, parser
+from hunchhive.engine import Hive
 from hunchhive.external import import_review, prepare, run
 
 
@@ -19,7 +25,7 @@ PACKET = {
 PROVIDERS = ("kimi-code", "zcode", "dsh")
 
 
-class ExternalReviewTests(unittest.TestCase):
+class _Fixture(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
         self.home = self.root / "home"
@@ -29,6 +35,16 @@ class ExternalReviewTests(unittest.TestCase):
         self.bridge = self.config_dir / "bridges" / "review"
         self.enterContext(patch.object(external, "getpwuid"))
         external.getpwuid.return_value.pw_dir = str(self.home)
+        self.hive = Hive(self.root / "ledger", create=True)
+        self.pid = self.hive.new("Fixture", dict(max_workers=4, max_calls=30, max_minutes=15), {})["id"]
+        self.source = self.hive.source(self.pid, dict(
+            name="fixture", uri="https://example.invalid/fixture", kind="record",
+            license="CC0", verification="test only", access="public", status="active", version="v1"),
+            b"synthetic")["id"]
+        self.spec = dict(title="Test", claim=PACKET["claim"], test="Compare", options=None,
+                         evidence=[dict(source=self.source, locator="row", text=PACKET["evidence"])])
+        self.lid = self.hive.propose(self.pid, self.spec)["id"]
+        self.args = (self.hive, self.pid, self.lid, 1)
 
     def configure(self, provider="dsh"):
         self.bridge.parent.mkdir(parents=True, exist_ok=True)
@@ -41,10 +57,15 @@ class ExternalReviewTests(unittest.TestCase):
         self.bridge.write_text(f"#!{sys.executable}\n" + body, encoding="utf-8")
         self.bridge.chmod(0o700)
 
+
+class ExternalReviewTests(_Fixture):
     def approved_run(self, provider="dsh", **options):
-        preview = prepare(provider, PACKET)
-        return run(provider, PACKET, approved=True, approval_digest=preview["approval_digest"],
-                   **options)
+        preview = controls.preview(*self.args, provider)
+        result = controls.send(*self.args, provider, approval=preview["approval_digest"],
+                               human=True, confirm_rights=True, **options)
+        if result["pending"]:
+            controls.confirm(self.hive, self.pid, result["id"], human=True, confirmed_stopped=True)
+        return result
 
     def test_prepare_exports_only_the_three_fields_as_data(self):
         for provider in PROVIDERS:
@@ -150,14 +171,17 @@ class ExternalReviewTests(unittest.TestCase):
             "TMPDIR": str(self.root / "untrusted-temp"),
             "PATH": str(self.root),
         }):
-            preview = prepare(" Kimi Code ", PACKET)
+            preview = controls.preview(*self.args, " Kimi Code ")
             self.assertEqual(preview["reason"], "approval_required")
             self.assertEqual(preview["transport"]["provider"], "kimi-code")
-            self.assertEqual(preview["transport"]["executable"], str(self.bridge))
+            self.assertNotIn(str(self.root), json.dumps(preview))
             self.assertEqual(json.loads(preview["text"]), PACKET)
             self.assertEqual(prepare("dsh", PACKET)["reason"], "manual_required")
-            result = run("kimi", PACKET, approved=True, approval_digest=preview["approval_digest"])
+            result = controls.send(*self.args, "kimi", human=True, confirm_rights=True,
+                                   approval=preview["approval_digest"])
         self.assertEqual(result, {
+            "mode": "bridge", "review_id": "HH-001-v1-E001",
+            "id": "T0001", "delivery": "stdin_written", "pending": False,
             "status": "complete",
             "provider": "kimi-code",
             "text": preview["text"],
@@ -173,6 +197,8 @@ class ExternalReviewTests(unittest.TestCase):
             self.assertEqual(prepare("dsh", dict(reversed(list(PACKET.items()))))[
                 "approval_digest"
             ], digest)
+            self.assertEqual(run("dsh", PACKET, approved=True, approval_digest=digest)["reason"],
+                             "ledger_approval_required")
             self.assertEqual(run("dsh", PACKET, approval_digest=digest)["reason"],
                              "approval_required")
             self.assertEqual(run("dsh", PACKET, approved=True)["reason"], "approval_required")
@@ -200,9 +226,9 @@ class ExternalReviewTests(unittest.TestCase):
         self.write_bridge("print('{\"text\":\"approved\"}')\n")
         invoke = external._invoke_bridge
 
-        def replace_before_launch(bridge, wire, timeout):
+        def replace_before_launch(bridge, wire, job):
             self.write_bridge("print('{\"text\":\"replaced\"}')\n")
-            return invoke(bridge, wire, timeout)
+            return invoke(bridge, wire, job)
 
         with patch.object(external, "_invoke_bridge", side_effect=replace_before_launch):
             self.assertEqual(self.approved_run()["text"], "approved")
@@ -332,6 +358,356 @@ class ExternalReviewTests(unittest.TestCase):
         result = import_review("dsh", "Some review", actual_model=" ")
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["reason"], "invalid_model")
+
+
+class LedgerReviewTests(_Fixture):
+    def setUp(self):
+        super().setUp()
+        self.configure()
+        self.marker = self.root / "invocations"
+        self.write_bridge(
+            "import json, sys\n"
+            "packet = json.load(sys.stdin)\n"
+            f"with open({str(self.marker)!r}, 'a') as f: f.write('call\\n')\n"
+            "print(json.dumps({'text':'Check the controls.'}))\n")
+        self.grant = dict(human=True, confirm_rights=True)
+        self.stop = dict(human=True, confirmed_stopped=True)
+
+    def preview(self):
+        return controls.preview(*self.args, "dsh")
+
+    def send(self, approval, **options):
+        return controls.send(*self.args, "dsh", approval=approval, **self.grant, **options)
+
+    def task(self):
+        return self.hive.get(self.pid)["tasks"]["T0001"]
+
+    def confirm(self):
+        return controls.confirm(self.hive, self.pid, "T0001", **self.stop)
+
+    def wait_for(self, condition):
+        until = time.monotonic() + 8
+        while not condition():
+            if time.monotonic() > until:
+                self.fail("timed out waiting for local bridge state")
+            time.sleep(0.03)
+
+    def slow_bridge(self, *, descendant=False):
+        self.write_bridge(
+            "import sys, os, time, subprocess, json\n"
+            "json.load(sys.stdin)\n"
+            "assert os.getpid() == os.getpgrp()\n"
+            + ("subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+               if descendant else "")
+            + f"with open({str(self.marker)!r}, 'w') as f: f.write(str(os.getpid()))\n"
+            "time.sleep(30)\n")
+        return self.preview()["approval_digest"]
+
+    def test_cli_derives_current_packet_and_separates_manual_import(self):
+        cli = parser()
+        command = ["--home", str(self.hive.path)]
+        args = [self.pid, self.lid, "1", "dsh"]
+        preview = execute(cli.parse_args(command + ["external-preview"] + args))
+        self.assertEqual(json.loads(preview["text"]), PACKET)
+        review = command + ["external-review"] + args
+        approval = ["--approval-digest", preview["approval_digest"]]
+        for flags in ([], ["--human"], ["--confirm-rights"], ["other", "--human", "--confirm-rights"]):
+            with self.assertRaises(ValueError):
+                execute(cli.parse_args(review + flags + approval))
+        self.assertFalse(self.marker.exists())
+        result = execute(cli.parse_args(review + approval + ["--human", "--confirm-rights"]))
+        self.assertEqual(result["status"], "complete")
+        response = self.root / "answer"
+        response.write_text("Manual opinion.")
+        manual = execute(cli.parse_args(review + [str(response), "--import-answer"]))
+        self.assertNotEqual(manual["review_id"], result["review_id"])
+        for receipt in (result, manual):
+            verdict = execute(cli.parse_args(command + ["adjudicate", self.pid, self.lid, "1",
+                              receipt["review_id"], "no-objection", "Reviewed.", "--human"]))
+            self.assertEqual(verdict["verdict"], "no-objection")
+        self.assertEqual(manual["mode"], "import")
+        self.assertEqual(self.marker.read_text(), "call\n")
+
+    def test_both_complete_review_modes_reopen_every_presentable_state(self):
+        for status in ("candidate", "endorsed", "finding"):
+            for mode in ("bridge", "import"):
+                with self.subTest(status=status, mode=mode):
+                    with self.hive.transaction() as db:
+                        p = self.hive.read(db, self.pid)
+                        p["leads"][self.lid].update(status=status, reason="fixture")
+                        self.hive.save(db, p, "fixture", "prepare status")
+                    if mode == "bridge":
+                        result = self.send(self.preview()["approval_digest"])
+                    else:
+                        result = controls.external_review(*self.args, import_review("dsh", "Check."))
+                    lead = self.hive.get(self.pid)["leads"][self.lid]
+                    self.assertEqual(result["status"], "complete")
+                    self.assertEqual(lead["status"], "open")
+                    self.assertEqual(lead["reason"], "外审意见待处理，需重新审议")
+                    self.assertEqual(lead["external"][-1]["review_id"], result["review_id"])
+
+    def test_material_corruption_and_failed_pid_commit_do_not_exec(self):
+        self.write_bridge(f"open({str(self.marker)!r}, 'w').close()")
+        approval = self.preview()["approval_digest"]
+        source = self.hive.get(self.pid)["sources"][self.source]
+        blob = self.hive.path / "blobs" / source["raw"]
+        original = blob.read_bytes()
+        blob.write_bytes(b"tampered")
+        with self.assertRaises(ValueError):
+            self.send(approval)
+        blob.write_bytes(original)
+        save = self.hive.save
+
+        def fail_start(db, p, action, detail):
+            save(db, p, action, detail)
+            if action == "external-start":
+                raise OSError("Cannot commit")
+
+        with patch.object(self.hive, "save", fail_start):
+            result = self.send(approval)
+        self.assertEqual(result["reason"], "bridge_failed")
+        self.assertEqual(result["delivery"], "not_sent")
+        self.assertFalse(self.marker.exists())
+        self.assertIsNone(self.task()["pid"])
+        with self.assertRaises(ValueError):
+            self.send(approval)
+        self.hive.verify()
+
+    def test_timeout_with_a_full_stdin_pipe_requires_settlement(self):
+        self.write_bridge("import time\ntime.sleep(20)")
+        evidence = [dict(self.spec["evidence"][0], text="x"*39000) for _ in range(6)]
+        self.lid = self.hive.propose(self.pid, dict(self.spec, evidence=evidence))["id"]
+        self.args = (self.hive, self.pid, self.lid, 1)
+        preview = self.preview()
+        result = self.send(preview["approval_digest"], timeout=2)
+        self.assertEqual(result["reason"], "bridge_timeout")
+        self.assertTrue(result["pending"])
+        task = self.task()
+        self.assertGreater(task["stdin_bytes"], 0)
+        self.assertLessEqual(task["stdin_bytes"], len(preview["text"].encode()))
+        self.assertTrue(task["local_exit"])
+        self.assertEqual(task["status"], "interrupted")
+        self.confirm()
+
+    def test_limitations_and_multiple_evidence_are_derived_only_from_the_current_lead(self):
+        with self.hive.transaction() as db:
+            p = self.hive.read(db, self.pid)
+            lead = p["leads"][self.lid]
+            lead["evidence"].append(dict(self.spec["evidence"][0], text="Second row"))
+            lead["card"] = dict(limitations=["First", "Second"], summary=["excluded"])
+            self.hive.save(db, p, "fixture", "registered limitations")
+        manual = controls.preview(*self.args, "dsh", manual=True)
+        self.assertNotIn("approval_digest", manual)
+        packet = json.loads(self.preview()["text"])
+        self.assertEqual(packet, dict(PACKET, limitations="First\nSecond",
+                                      evidence=PACKET["evidence"] + "\nSecond row"))
+        self.assertFalse(self.marker.exists())
+
+    def test_wrong_packet_lead_project_revision_provider_bridge_or_rights_never_launch(self):
+        approval = self.preview()["approval_digest"]
+        lid = self.hive.propose(self.pid, self.spec)["id"]
+        other = self.hive.new("Other", dict(max_calls=3, max_workers=1, max_minutes=5), {})["id"]
+        sid = self.hive.share(self.pid, other, self.source)["id"]
+        other_lead = self.hive.propose(other, dict(self.spec, evidence=[
+            dict(self.spec["evidence"][0], source=sid)]))["id"]
+        with patch.object(external, "_invoke_bridge") as invoke:
+            for k in PACKET:
+                with self.assertRaises(ValueError):
+                    self.send(approval, packet={**PACKET, k: "Unrelated"})
+            for pid, lead in ((self.pid, lid), (other, other_lead)):
+                with self.assertRaises(ValueError):
+                    controls.send(self.hive, pid, lead, 1, "dsh", approval=approval, **self.grant)
+            for missing in (dict(human=1, confirm_rights=True), dict(human=True, confirm_rights="yes")):
+                with self.assertRaises(ValueError):
+                    controls.send(*self.args, "dsh", approval=approval, **missing)
+            self.configure("zcode")
+            with self.assertRaises(ValueError):
+                controls.send(*self.args, "zcode", approval=approval, **self.grant)
+            self.configure()
+            original = self.bridge.read_bytes()
+            self.write_bridge("raise AssertionError")
+            with self.assertRaises(ValueError):
+                self.send(approval)
+            self.bridge.write_bytes(original)
+            with self.hive.transaction() as db:
+                p = self.hive.read(db, self.pid)
+                p["sources"][self.source]["license"] = "Changed permission"
+                self.hive.save(db, p, "fixture", "permission changed")
+            with self.assertRaises(ValueError):
+                self.send(approval)
+            approval = self.preview()["approval_digest"]
+            self.hive.propose(self.pid, self.spec, lid=self.lid, version=1, reason="New revision")
+            for version in (1, 2):
+                with self.assertRaises(ValueError):
+                    controls.send(self.hive, self.pid, self.lid, version, "dsh",
+                                  approval=approval, **self.grant)
+            invoke.assert_not_called()
+        self.assertFalse(self.hive.get(self.pid)["tasks"])
+
+    def test_only_one_concurrent_caller_and_no_replay(self):
+        first, second = self.preview(), self.preview()
+        self.assertNotEqual(first["request"]["nonce"], second["request"]["nonce"])
+        approval = first["approval_digest"]
+        barrier = threading.Barrier(4)
+
+        def race():
+            barrier.wait(timeout=5)
+            try:
+                return self.send(approval)["status"]
+            except ValueError:
+                return "refused"
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = [f.result() for f in [pool.submit(race) for _ in range(4)]]
+        self.assertCountEqual(results, ["complete"] + ["refused"] * 3)
+        with self.assertRaises(ValueError):
+            self.send(approval)
+        self.assertEqual(self.marker.read_text(), "call\n")
+        self.assertEqual(self.task()["request"], first["request"])
+        self.assertEqual(self.task()["request"]["invocations"], 1)
+        self.assertEqual(self.task()["prompt"], first["request"]["packet_sha256"])
+        self.assertEqual(self.task()["stdin_bytes"], len(first["text"].encode()))
+        self.assertTrue(self.task()["attestation"]["confirm_rights"])
+        self.hive.verify()
+
+    def test_failure_consumes_request_and_cannot_echo_bridge_output(self):
+        self.write_bridge("import sys\nsys.stdin.read()\nprint('sensitive',file=sys.stderr)\nsys.exit(4)")
+        approval = self.preview()["approval_digest"]
+        result = self.send(approval)
+        self.assertTrue(result["pending"])
+        self.assertEqual(result["reason"], "bridge_failed")
+        task = self.task()
+        self.assertEqual(task["exit_code"], 4)
+        self.assertEqual(task["delivery"], "stdin_written")
+        self.assertNotIn(b"sensitive", self.hive.load(task["receipt"]))
+        self.assertEqual(self.confirm()["status"], "failed")
+        with self.assertRaises(ValueError):
+            self.send(approval)
+        self.assertFalse(self.hive.get(self.pid)["leads"][self.lid]["external"])
+
+    def test_paths_credentials_and_shell_bridge_refused(self):
+        for text in (str(self.root / "secret"), "api_key=example", "Bearer example", "file:///fixture"):
+            self.assertEqual(prepare("dsh", dict(PACKET, evidence=text))["text"], "")
+            self.assertEqual(import_review("dsh", text)["text"], "")
+        self.assertEqual(import_review("dsh", "Review", actual_model="sk-abcdefghijk")["text"], "")
+        self.bridge.write_text("#!/bin/sh\nexit 1\n")
+        self.assertEqual(self.preview()["reason"], "invalid_transport_config")
+        self.assertFalse(self.hive.get(self.pid)["tasks"])
+
+    def test_no_exec_before_pid_commit_and_resume_revokes_unused_preview(self):
+        approval = self.preview()["approval_digest"]
+        other = self.preview()["approval_digest"]
+        start = controls._Job.started
+
+        def pause_after_start(job, guard):
+            start(job, guard)
+            task = self.task()
+            self.assertEqual(task["pid"], job.child)
+            self.assertEqual(task["pid"], task["pgid"])
+            self.assertFalse(self.marker.exists())
+            self.hive.pause(self.pid)
+
+        with patch.object(controls._Job, "started", pause_after_start):
+            result = self.send(approval)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["delivery"], "not_sent")
+        self.assertFalse(self.marker.exists())
+        self.assertTrue(self.task()["local_exit"])
+        self.hive.resume(self.pid)
+        with self.assertRaises(ValueError):
+            self.send(other)
+
+    def test_pause_kills_actual_process_group_and_keeps_remote_work_pending(self):
+        approval = self.slow_bridge(descendant=True)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            f = pool.submit(self.send, approval, timeout=12)
+            self.wait_for(lambda: self.marker.exists() and self.marker.stat().st_size)
+            task = self.task()
+            self.assertEqual(int(self.marker.read_text()), task["pgid"])
+            self.assertEqual(os.getpgid(task["pid"]), task["pgid"])
+            self.assertEqual(self.hive.pause(self.pid)["pending"], ["T0001"])
+            result = f.result(timeout=6)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertTrue(result["pending"])
+        self.wait_for(lambda: external.gone(task["pgid"], group=True))
+        self.assertEqual(self.task()["delivery"], "stdin_written")
+        self.assertEqual(dispatch.recover(self.hive, self.pid)["pending"], ["T0001"])
+        with self.assertRaises(ValueError):
+            self.hive.resume(self.pid)
+        with self.assertRaises(ValueError):
+            controls.confirm(self.hive, self.pid, "T0001", human=True)
+        with patch.object(external, "gone", return_value=False), self.assertRaises(ValueError):
+            self.confirm()
+        self.confirm()
+        self.assertEqual(self.hive.resume(self.pid)["status"], "running")
+        with self.assertRaises(ValueError):
+            self.confirm()
+
+    def test_withdrawal_kills_bridge_and_never_files_an_opinion(self):
+        approval = self.slow_bridge()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            f = pool.submit(self.send, approval, timeout=12)
+            self.wait_for(self.marker.exists)
+            self.hive.invalidate(self.pid, self.source, "withdrawn", "Fixture")
+            result = f.result(timeout=6)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertFalse(self.task()["valid"])
+        self.assertTrue(external.gone(self.task()["pgid"], group=True))
+        self.assertTrue(result["pending"])
+        self.confirm()
+        self.assertFalse(self.hive.get(self.pid)["leads"][self.lid]["external"])
+
+    def test_worker_kill_leaves_receipt_and_pending_settlement(self):
+        approval = self.slow_bridge()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            f = pool.submit(self.send, approval, timeout=12)
+            self.wait_for(self.marker.exists)
+            task = self.task()
+            self.assertEqual(os.getpgid(task["pid"]), task["pgid"])
+            import signal
+            os.kill(task["pid"], signal.SIGKILL)
+            result = f.result(timeout=6)
+        self.assertTrue(result["pending"])
+        self.assertEqual(result["reason"], "bridge_failed")
+        self.assertTrue(self.task()["local_exit"])
+        self.assertEqual(json.loads(self.hive.load(self.task()["receipt"]))["delivery"], "stdin_written")
+        self.confirm()
+
+    def test_dead_manager_cannot_orphan_bridge_or_recover_as_finished(self):
+        approval = self.slow_bridge()
+        script = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from hunchhive import controls, external
+from hunchhive.engine import Hive
+external._account_home = lambda: Path(sys.argv[2])
+controls.send(Hive(sys.argv[3]), sys.argv[4], sys.argv[5], 1, "dsh", approval=sys.argv[6],
+              human=True, confirm_rights=True, timeout=15)
+"""
+        manager = subprocess.Popen([sys.executable, "-I", "-B", "-c", script,
+                                    str(Path(__file__).resolve().parents[1]), str(self.home),
+                                    str(self.hive.path), self.pid, self.lid, approval])
+        try:
+            self.wait_for(self.marker.exists)
+            self.wait_for(lambda: self.task()["delivery"] == "stdin_written")
+            task = self.task()
+            self.assertEqual(task["manager"], manager.pid)
+            with self.assertRaises(ValueError):
+                self.confirm()
+        finally:
+            manager.kill()
+            manager.wait(timeout=5)
+        self.wait_for(lambda: external.gone(task["pgid"], group=True) and external.gone(task["supervisor"]))
+        self.hive.pause(self.pid)
+        self.assertEqual(dispatch.recover(self.hive, self.pid)["pending"], ["T0001"])
+        with self.assertRaises(ValueError):
+            self.hive.resume(self.pid)
+        self.confirm()
+        self.assertEqual(self.task()["outcome"], "manager_interrupted")
+        self.assertEqual(self.task()["delivery"], "stdin_written")
+        self.hive.resume(self.pid)
+        self.hive.verify()
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import sqlite3
 import sys
 import tempfile
 
-from . import __version__, controls, dispatch, external, presentation, roles
+from . import __version__, controls, dispatch, external, presentation, roles, selection
 from .catalog import render_catalog, validate_card
 from .engine import Hive, projects
 from .resources import assess
@@ -75,12 +75,20 @@ def parser():
     render = cmd("render-history", "离线编排历史研究，禁止混入真实成果", "dest")
     render.add_argument("files", nargs="+")
     render.add_argument("--originals", type=Path, help="仅供本地阅读的论文图目录")
+    cmd("slate", "并列比较影响、主观概率、新颖性与证据质量", "project")
+    appraisal = cmd("appraise", "登记研究者本人的独立评价", "project lead version spec")
+    appraisal.add_argument("--human", action="store_true")
+    cmd("record-audit", "登记独立复查的筛选理由和对应任务", "project lead version spec")
+    reply = cmd("adjudicate", "登记研究者对一条外审意见的核对", "project lead version review_id verdict reason")
+    reply.add_argument("--human", action="store_true")
     view = cmd("show", "按编号恢复任务、材料、讨论或线索", "project")
     view.add_argument("key", nargs="?")
     view.add_argument("--history", action="store_true")
     view.add_argument("--packet", action="store_true", help="同时显示实际发送的材料")
     src = cmd("source", "登记材料及当前版本", "project spec file")
     src.add_argument("--view", type=Path)
+    src.add_argument("--authorization", type=Path, help="新授权的独立凭据，仅在权利改变时使用")
+    src.add_argument("--human", action="store_true", help="已获得研究者对此版本与用途的明确授权")
     src.add_argument("--masked", action="store_true", help="确认观察材料已去掉身份与结论")
     cmd("invalidate", "隔离失效材料，传播到引用它的结论", "project source status reason")
     cmd("share", "带出处共享一项公开材料", "project target source")
@@ -103,13 +111,22 @@ def parser():
     cmd("close", "结束本次调查，保留所有档案", "project")
     cmd("reserve", "为研究者管理的实验预留额度，不启动作业", "project spec")
     cmd("release", "按已核实的释放记录结算", "project job hours receipt")
-    cmd("external-preview", "仅预览获准脱敏的三字段数据", "provider spec")
-    opt = cmd("external-review", "按具体批准的材料送审，或导入人工取得的答复",
-              "project lead version provider file")
+    preview = cmd("external-preview", "按当前线索生成单次外审预览，不发送", "project lead version provider")
+    preview.add_argument("--manual", action="store_true", help="仅展示手动外审文本，不生成发送摘要")
+    opt = cmd("external-review", "按本次明确批准送审，或导入人工取得的答复",
+              "project lead version provider")
+    opt.allow_abbrev = False
+    opt.add_argument("file", nargs="?", help="仅导入时指定答复文件")
     mode = opt.add_mutually_exclusive_group(required=True)
     mode.add_argument("--approval-digest")
     mode.add_argument("--import-answer", action="store_true")
+    opt.add_argument("--human", action="store_true", help="用户已明确批准本次预览所示的一次外发")
+    opt.add_argument("--confirm-rights", action="store_true", help="已核实材料外发权限和脱敏")
     opt.add_argument("--actual-model")
+    confirm = cmd("external-confirm", "核实中断外审的本地和服务端工作均已停止", "project task")
+    confirm.allow_abbrev = False
+    confirm.add_argument("--human", action="store_true", required=True)
+    confirm.add_argument("--confirmed-stopped", action="store_true", required=True)
     export = cmd("export", "导出指定项目到新目录", "project dest")
     export.add_argument("--originals", type=Path, help="历史研究的本地论文图目录")
     export.add_argument("--history", nargs="+", metavar="FILE", help="把已核实的历史研究另列为回归测试")
@@ -129,8 +146,6 @@ def execute(a):
         spec = read(a.spec)
         schema(spec, "limits options")
         return assess(spec["limits"], spec["options"])
-    if c == "external-preview":
-        return external.prepare(a.provider, read(a.spec))
     if c == "check-card":
         validate_card(read(a.file))
         return {"status": "valid"}
@@ -153,11 +168,21 @@ def execute(a):
         schema(spec, "question budget validation")
         return store.new(**spec)
     pid = a.project
+    if c == "slate":
+        return selection.slate(store.get(pid))
+    if c == "appraise":
+        return selection.appraise(store, pid, a.lead, a.version, read(a.spec), human=a.human)
+    if c == "record-audit":
+        return selection.record_audit(store, pid, a.lead, a.version, read(a.spec))
+    if c == "adjudicate":
+        return selection.adjudicate(store, pid, a.lead, a.version, a.review_id,
+                                    a.verdict, a.reason, human=a.human)
     if c == "show":
         return presentation.inspect(store, pid, a.key, history=a.history, packet=a.packet)
     if c == "source":
         return store.source(pid, read(a.spec), Path(a.file).read_bytes(),
-                            view=a.view.read_bytes() if a.view else None, masked=a.masked)
+                            view=a.view.read_bytes() if a.view else None, masked=a.masked,
+                            authorization=a.authorization.read_bytes() if a.authorization else None, human=a.human)
     if c == "invalidate":
         return store.invalidate(pid, a.source, a.status, a.reason)
     if c == "share":
@@ -187,11 +212,22 @@ def execute(a):
         return controls.reserve(store, pid, read(a.spec))
     if c == "release":
         return controls.release(store, pid, a.job, float(a.hours), a.receipt)
+    if c == "external-preview":
+        return controls.preview(store, pid, a.lead, a.version, a.provider, manual=a.manual)
+    if c == "external-confirm":
+        return controls.confirm(store, pid, a.task, human=a.human, confirmed_stopped=a.confirmed_stopped)
     if c == "external-review":
         if a.import_answer:
-            result = external.import_review(a.provider, Path(a.file).read_text(), actual_model=a.actual_model)
+            require(a.file and not a.human and not a.confirm_rights, "导入仅需答复文件和可选的实际模型")
+            try:
+                answer = Path(a.file).read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                raise ValueError("无法读取外审答复") from None
+            result = external.import_review(a.provider, answer, actual_model=a.actual_model)
             return controls.external_review(store, pid, a.lead, a.version, result)
-        return controls.send(store, pid, a.lead, a.version, a.provider, read(a.file), a.approval_digest)
+        require(a.file is None and a.actual_model is None, "自动外审只接受本版预览，不能指定文件或实际模型")
+        return controls.send(store, pid, a.lead, a.version, a.provider, approval=a.approval_digest,
+                             human=a.human, confirm_rights=a.confirm_rights)
     if c == "export":
         history = [read(file) for file in (a.history or [])]
         return {"path": str(presentation.export(store, pid, Path(a.dest), a.mode, history=history, originals=a.originals))}

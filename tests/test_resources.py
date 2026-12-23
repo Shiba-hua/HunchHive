@@ -41,6 +41,17 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(self.status(dict(self.option, gpu_hours=5, hours=None)),
                          "infeasible")
 
+    def test_zero_upper_bound_annuls_unknown_factor(self):
+        need = {"gpu_hours": 1, "assets": [], "sufficient": True}
+        for key in ("hours", "gpus"):
+            limits = {key: 0, "gpu_hours": 1, "assets": []}
+            with self.subTest(key=key):
+                self.assertEqual(assess(limits, [need])["status"], "infeasible")
+                self.assertEqual(assess(limits, [dict(need, gpu_hours=0)])["status"], "unknown")
+                cpu = dict(need, gpus=0, hours=0, gpu_hours=0)
+                self.assertEqual(assess(limits, [need, cpu])["status"], "feasible")
+                self.assertEqual(assess(dict(limits, **{key: 1}), [need])["status"], "unknown")
+
     def test_no_asset_permission_inferred(self):
         option = dict(self.option, gpus=0, gpu_hours=0, assets=[])
         self.assertEqual(assess({"gpus": 0, "gpu_hours": 0, "hours": 2},

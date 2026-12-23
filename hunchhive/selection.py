@@ -1,0 +1,136 @@
+"""Versioned evidence for selection and optional operator-recorded appraisals."""
+from __future__ import annotations
+
+from copy import deepcopy
+
+from .store import now, require, schema, string
+
+
+def _current(records, version):
+    return [record for record in records if record.get("version", version) == version]
+
+
+def _grades(lead):
+    # Existing grades inherit the version of their review task.
+    version = lead["version"]
+    versions = {r["task"]: r.get("version", version) for r in lead.get("reviews", [])}
+    return [g for g in lead.get("grades", [])
+            if g.get("version", versions.get(g["task"], version)) == version]
+
+
+def snapshot(lead):
+    """Return detached JSON data for the given lead version's selection record."""
+    version = lead["version"]
+    grades = _grades(lead)
+    reviews = _current(lead.get("reviews", []), version)
+    external = _current(lead.get("external", []), version)
+    return deepcopy({
+        "id": lead["id"],
+        "version": version,
+        "title": lead["title"],
+        "claim": lead["claim"],
+        "status": lead["status"],
+        "impact": [
+            {key: g[key] for key in ("task", "scientific", "technical", "score", "summary")}
+            for g in grades
+        ],
+        "subjective_chance": [
+            {key: g[key] for key in ("task", "probability", "summary")} for g in grades
+        ],
+        "novelty": [r for r in reviews if r["role"] == "librarian"],
+        "evidence_quality": {
+            "evidence": lead.get("evidence", []),
+            "direct": lead.get("direct"),
+            "checks": [r for r in reviews if r["role"] not in ("mock-grader", "librarian")],
+            "contrary": [
+                r for r in reviews if r["answer"]["verdict"] == "challenge"
+                or any(item["status"] == "conflict" for item in r.get("comparison", []))
+            ],
+            "external_challenges": [r for r in external if r.get("verdict") == "challenge"],
+        },
+        "calibration": [
+            {"task": g["task"], "used_human_examples": bool(g.get("calibration")),
+             "source": g.get("calibration")} for g in grades
+        ],
+        "independent_reviews": reviews,
+        "external": external,
+        "human_appraisals": _current(lead.get("appraisals", []), version),
+        "audits": _current(lead.get("selection_audits", []), version),
+    })
+
+
+def slate(p):
+    """Return comparable project leads in stable ID order for researcher review."""
+    return [snapshot(lead) for _, lead in sorted(p["leads"].items())
+            if lead["status"] != "invalid" and not lead.get("merged_into")]
+
+
+def _target(project, lid, version):
+    require(isinstance(lid, str) and lid in project["leads"], "未登记的线索")
+    lead = project["leads"][lid]
+    require(type(version) is int and version == lead["version"], "线索版本冲突")
+    require(lead["status"] != "invalid" and not lead.get("merged_into"), "线索已失效或合并")
+    return lead
+
+
+def appraise(store, pid, lid, version, payload, *, human: bool):
+    """Append the explicitly supplied researcher appraisal to the current version."""
+    require(human is True, "须由研究者明确提供本次评价")
+    schema(payload, "independent rationale", "scientific technical probability novelty evidence_quality")
+    require(payload["independent"] is True, "须声明本次评价独立于盲评员意见")
+    record = dict(payload, rationale=string(payload["rationale"], "本版本的具体评价理由"))
+    for key in ("scientific", "technical"):
+        if key in record:
+            require(type(record[key]) is int and 1 <= record[key] <= 5, f"{key} 须为 1 至 5 的整数")
+    if "probability" in record:
+        probability = record["probability"]
+        require(type(probability) in (int, float) and 0 <= probability <= 1, "主观概率须在 0 至 1 之间")
+    for key in ("novelty", "evidence_quality"):
+        if key in record:
+            record[key] = string(record[key], key)
+    with store.transaction() as db:
+        project = store.read(db, pid)
+        lead = _target(project, lid, version)
+        record.update(lead=lid, version=version, human=True, at=now())
+        lead.setdefault("appraisals", []).append(record)
+        store.save(db, project, "appraisal", f"{lid} v{version}")
+    return record
+
+
+def record_audit(store, pid, lid, version, payload):
+    """Record an optional cross-check using completed independent reviews."""
+    schema(payload, "cohort selection_reason review_tasks")
+    cohort = payload["cohort"]
+    require(cohort in ("high-rated", "sampled-lower-rated"), "无效的抽查分组")
+    reason = string(payload["selection_reason"], "纳入复查或抽样的依据")
+    tasks = payload["review_tasks"]
+    require(isinstance(tasks, list) and bool(tasks) and all(isinstance(t, str) for t in tasks)
+            and len(tasks) == len(set(tasks)), "须给出不重复的复查任务编号")
+    with store.transaction() as db:
+        project = store.read(db, pid)
+        lead = _target(project, lid, version)
+        grades = _grades(lead)
+        require(grades, "受控抽查须有本版本的初始盲评")
+        reviews = {r["task"]: r for r in _current(lead.get("reviews", []), version)
+                   if r["role"] != "mock-grader"}
+        require(all(t in reviews for t in tasks), "复查须引用本版本的独立核查任务")
+        record = dict(lead=lid, version=version, at=now(), cohort=cohort, selection_reason=reason,
+                      screening_tasks=[g["task"] for g in grades], review_tasks=list(tasks))
+        lead.setdefault("selection_audits", []).append(record)
+        store.save(db, project, "selection-audit", f"{lid} v{version} · {cohort}")
+    return record
+
+
+def adjudicate(store, pid, lid, version, review_id, verdict, reason, *, human=False):
+    """An external response remains unclassified until someone has read it."""
+    require(human is True, "外审答复的处置须经研究者确认")
+    require(verdict in {"no-objection", "challenge"}, "请明确外审是否提出反证")
+    with store.transaction() as db:
+        p = store.read(db, pid)
+        lead = _target(p, lid, version)
+        opinion = next((r for r in lead["external"] if r.get("review_id") == review_id
+                        and r.get("status") == "complete" and r.get("version") == version), None)
+        require(opinion and not opinion.get("disposition"), "外审记录无效、未完成或已处置")
+        opinion.update(verdict=verdict, disposition=dict(at=now(), human=True, reason=string(reason)))
+        store.save(db, p, "external-disposition", f"{review_id} · {verdict}")
+    return opinion

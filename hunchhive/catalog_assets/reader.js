@@ -205,6 +205,7 @@ if (zoom) {
   next.onclick = () => show(index + 1);
   zoom.onclick = e => { if (e.target === zoom) zoom.close(); };
   zoom.onkeydown = e => {
+    if (e.target.closest(".numbers")) return;
     if (e.key === "ArrowLeft" && !prev.disabled) prev.click();
     if (e.key === "ArrowRight" && !next.disabled) next.click();
   };

@@ -11,8 +11,25 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "docs" / "validation" / "resources-data"
-SUITES = ("oracle-1.json", "oracle-2.json")
+SUITES = ("oracle-1.json", "oracle-2.json", "oracle-3.json",
+          "oracle-b1.json", "oracle-manual.json")
 STATUSES = ("feasible", "infeasible", "unknown")
+
+
+def case_key(case):
+    """Compare resource inputs, ignoring display names and list ordering."""
+    def fields(value, keys):
+        result = {key: value.get(key) for key in keys}
+        if result.get("assets") is not None:
+            result["assets"] = sorted(set(result["assets"]))
+        return result
+
+    keys = ("gpus", "gpu_hours", "hours", "assets")
+    options = case["options"]
+    if options is not None:
+        options = sorted(json.dumps(fields(option, (*keys, "sufficient")), sort_keys=True)
+                         for option in options)
+    return json.dumps([fields(case["limits"], keys), options], sort_keys=True)
 
 
 def assess_case(case):
@@ -81,6 +98,16 @@ def main():
     except (OSError, ValueError) as exc:
         print(f"Could not verify fixture inputs: {exc}", file=sys.stderr)
         return 1
+
+    seen = {}
+    for name, cases in suites.items():
+        for case in cases:
+            key = case_key(case)
+            label = f"{name}:{case['id']}"
+            if key in seen:
+                print(f"Duplicate input: {label} = {seen[key]}")
+            else:
+                seen[key] = label
 
     matched = sum(verify_suite(name, cases) for name, cases in suites.items())
     total = sum(len(cases) for cases in suites.values())

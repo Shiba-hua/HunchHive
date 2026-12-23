@@ -8,7 +8,7 @@ import re
 from copy import deepcopy
 from urllib.parse import urlsplit
 
-from . import roles
+from . import evidence, selection
 from .catalog import validate_card
 from .resources import assess, validate_limits
 from .store import Store, digest, dumps, now, require, schema, seconds, string
@@ -102,7 +102,7 @@ def _history(lead):
 
 def _retire(lead, status, reason):
     lead["history"].append(_history(lead))
-    lead.update(status=status, reason=reason, version=lead["version"]+1, external=[],
+    lead.update(status=status, reason=reason, version=lead["version"]+1, external=[], appraisals=[], selection_audits=[],
                 reviews=[], decisions=[], card=None, dependencies=[], grades=[])
 
 
@@ -152,18 +152,6 @@ def _url(uri):
     require(not u.query or not re.search(r"(?i)(secret|token|signature|key)=", u.query), "链接中不得包含密钥")
 
 
-def _paperkey(uri):
-    # Combine versioned arXiv URLs and canonical DOIs for withdrawal propagation.
-    m = re.match(r"https://(?:www\.)?arxiv\.org/(?:abs|pdf|html)/([0-9]{4}\.[0-9]+)", uri)
-    if m:
-        return "arxiv:" + m[1]
-    normalized = uri.split("#")[0].rstrip("/")
-    doi = re.match(r"(?i)https://(?:dx\.)?doi\.org/10\.48550/arxiv\.([0-9]{4}\.[0-9]+)(?:v[0-9]+)?$", normalized)
-    if doi:
-        return "arxiv:" + doi[1]
-    return normalized.casefold() if normalized.startswith(("https://doi.org/", "urn:doi:")) else normalized
-
-
 class Hive(Store):
     def new(self, question, budget, validation):
         question = string(question, "研究委托")
@@ -203,7 +191,10 @@ class Hive(Store):
             self.save(db, p, "resume", "已核清未结束的工作，恢复派工")
         return {"status": p["status"]}
 
-    def source(self, pid, meta, raw, *, view=None, masked=False):
+    def source(self, pid, meta, raw, *, view=None, masked=False, authorization=None, human=False):
+        from . import rights
+        from .store import sha
+
         schema(meta, SOURCE_FIELDS, SOURCE_OPTIONAL)
         for key in SOURCE_FIELDS.split():
             string(meta[key], key)
@@ -220,61 +211,38 @@ class Hive(Store):
             require(view is not None, "匿名初读须单独提供去身份材料")
         with self.transaction() as db:
             p = self.read(db, pid)
-            require(p["status"] != "closed", "项目已结束")
+            require(p["status"] != "closed" or meta["status"] in INVALID, "项目已结束")
+            index = rights.Index(db)
             parents = distinct(meta.get("parents", []))
             for parent in parents:
                 src = _use(p, parent)
+                index.check(pid, src)
                 if src["access"] != "public":
                     require(meta["access"] == src["access"] or meta["access"] == "local",
                             "派生材料不能放宽上游权限")
-            if meta["kind"] != "tool-output":
-                require(not any(k in meta for k in ("benchmark", "code", "check")), "工具附属字段仅用于核验过的工具产物")
-            if meta["kind"] == "tool-output":
-                require(parents and meta.get("check") == "passed",
-                        "须提供原材料、程序与独立检验的记录")
-                for k in ("benchmark", "code"):
-                    require(meta.get(k) in parents, f"父材料应当包含 {k}")
-                require(meta["benchmark"] != meta["code"] and len(parents) >= 3, "检验与程序应分开存档")
-                program, control = (_use(p, meta[k]) for k in ("code", "benchmark"))
-                require(program["kind"] == "code" and control["kind"] in {"benchmark", "record", "experiment"}
-                        and program["raw"] != control["raw"], "须分别提供程序及基准核验凭据")
-            key = _log_blob(self, p, raw)
+            key = sha(raw)
             if "digest" in meta:
                 require(meta["digest"] == key, "与登记的材料指纹不符")
             if meta["status"] == "active":
-                for other in projects(db):
-                    for old in other["sources"].values():
-                        banned = (old["status"] in {"retracted", "withdrawn"} and
-                                  (_paperkey(old["uri"]) == _paperkey(meta["uri"]) or old["raw"] == key))
-                        require(not banned, "同一材料已有撤回记录")
                 for old in p["sources"].values():
                     require((old["uri"], old["version"], old["status"]) !=
-                            (meta["uri"], meta["version"], "active"), "该版本已登记")
+                            (meta["uri"], meta["version"], "active") or
+                            (old["raw"] == key and old["access"] != meta["access"]), "该版本已登记")
             sid = allocate(db, "sources", "S")
-            p["sources"][sid] = dict(meta, raw=key, id=sid, masked=masked, at=now(),
-                                      view=_log_blob(self, p, view) if view else key)
+            item = dict(meta, raw=key, id=sid, masked=masked, at=now(), view=sha(view) if view else key)
+            rights.index_text(item, raw, view)
+            index.register(p, item, authorization, human)
+            _log_blob(self, p, raw)
+            if view:
+                _log_blob(self, p, view)
+            p["sources"][sid] = item
             self.save(db, p, "source", f"{sid} · {meta['name']} · {meta['status']}")
             result = {"id": sid, "digest": key, "status": meta["status"]}
-            if meta["status"] in {"withdrawn", "retracted"}:
-                result.update(self._propagate(db, p["sources"][sid], meta["status"], meta["verification"]))
+            if meta["status"] in INVALID:
+                result.update(rights.propagate(self, db, item, meta["status"], meta["verification"]))
+            elif item["access"] != "public":
+                result.update(rights.restrict(self, db, item))
             return result
-
-    def _propagate(self, db, src, status, reason):
-        changed = {}
-        for p in projects(db):
-            ids = []
-            for key, s in p["sources"].items():
-                if s["status"] in {"withdrawn", "retracted"}:
-                    continue
-                if key == src["id"] or s["raw"] == src["raw"] or (
-                        status in {"withdrawn", "retracted"} and _paperkey(s["uri"]) == _paperkey(src["uri"])):
-                    s.update(status=status, reason=reason)
-                    ids.append(key)
-            if ids:
-                _invalidate(p, ids, reason)
-                changed[p["id"]] = ids
-                self.save(db, p, "invalidate", f"{' '.join(ids)} · {status} · {reason}")
-        return {"affected": changed}
 
     def invalidate(self, pid, sid, status, reason):
         require(status in INVALID, "失效状态无效")
@@ -282,11 +250,12 @@ class Hive(Store):
         with self.transaction() as db:
             src = field(self.read(db, pid)["sources"], sid)
             require(src["status"] not in {"withdrawn", "retracted"}, "已登记撤回")
-            return self._propagate(db, src, status, reason)
+            from . import rights
+            return rights.propagate(self, db, src, status, reason)
 
     def propose(self, pid, spec, *, lid=None, version=None, reason=None):
         """Attach evidence to a version. Changing scope always starts fresh review."""
-        schema(spec, "title claim evidence test options", "origin kind card direct rationale requires_measurement")
+        schema(spec, "title claim evidence test options", "origin kind card direct rationale requires_measurement measurements falsifier")
         for key in ("title", "claim", "test"):
             string(spec[key], key)
         require(type(spec.get("requires_measurement", False)) is bool, "请说明是否需要数值复测")
@@ -297,11 +266,12 @@ class Hive(Store):
             require(p["status"] == "running", "请在调查进行时提交线索")
             refs = []
             for item in spec["evidence"]:
-                schema(item, "source locator text")
+                schema(item, "source locator text", "kind")
                 _use(p, item["source"])
                 string(item["text"])
                 string(item["locator"])
                 refs.append(item["source"])
+            evidence.validate_plan(spec)
             for tid in distinct(spec.get("origin", [])):
                 t = field(p["tasks"], tid, "上游工作")
                 require(t["valid"] and t["status"] == "complete", "上游工作无效")
@@ -341,6 +311,7 @@ class Hive(Store):
             record.update(id=lid, version=ver, at=now(), status="open", reason=reason or "",
                           history=history, sources=sorted(set(refs)), dependencies=[],
                           resources=estimate, decisions=[], reviews=[], grades=[], external=[])
+            record["linked"] = evidence.linked_sources(record, p["sources"])
             p["leads"][lid] = record
             self.save(db, p, "propose" if ver == 1 else "revise", f"{lid} v{ver} · {record['title']}")
             return {"id": lid, "version": ver, "resources": estimate}
@@ -383,10 +354,13 @@ class Hive(Store):
 
     def share(self, pid, target, sid):
         """Copy an explicit immutable material and its provenance; never forward a whole workspace."""
+        from .rights import Index
+
         require(target != pid, "请选择另一项委托")
         with self.transaction() as db:
             src, dst = self.read(db, pid), self.read(db, target)
             require(dst["status"] == "running", "接收方未在调查")
+            index = Index(db)
             mapping = {}
             start = int(allocate(db, "sources", "S")[1:])
             def visit(key):
@@ -394,10 +368,16 @@ class Hive(Store):
                     return mapping[key]
                 item = deepcopy(_use(src, key))
                 require(item["access"] == "public", "非公开材料须单独登记本项目的授权")
+                index.check(pid, item)
                 mapped_parents = [visit(parent) for parent in item.get("parents", [])]
                 for other in dst["sources"].values():
                     if other["status"] == "active" and other["uri"] == item["uri"] and other["version"] == item["version"]:
                         require(other["raw"] == item["raw"] and other["view"] == item["view"], "同名材料版本冲突")
+                        index.check(target, other)
+                        require(all(other.get(k) == item.get(k) for k in ("masked", "transformation", "grant")),
+                                "同一版本的视图或授权记录冲突")
+                        require(all(other.get(k) == mapping.get(item.get(k)) for k in ("code", "benchmark")),
+                                "同一版本的工具或核验记录冲突")
                         require(set(other.get("parents", [])) == set(mapped_parents) and
                                 other["kind"] == item["kind"] and other["access"] == "public",
                                 "同一版本的已登记材料有不同来源或授权")
@@ -464,16 +444,21 @@ class Hive(Store):
                 require(human, "研究者作出的决定须由研究者重新开启")
             if human:
                 lead["human_hold"] = action in {"hold", "reject"}
+            record = selection.snapshot(lead) if action in ("nominate", "endorse", "finding") else None
             if lead["status"] != "invalid":
                 lead["status"] = {"nominate": "candidate", "endorse": "endorsed", "reopen": "open"}.get(action, action)
             item = dict(at=now(), action=action, human=human, reason=string(reason))
+            if record is not None:
+                item["selection"] = record
+                item["alternatives"] = [{"id": l["id"], "version": l["version"], "status": l["status"]}
+                    for l in p["leads"].values() if l["id"] != lid and not l.get("merged_into")]
             lead["decisions"].append(item)
             self.save(db, p, "decision", f"{lid} v{version} · {action} · {reason}")
             return {"id": lid, "status": lead["status"]}
 
 
 def blockers(lead):
-    reasons = []
+    reasons = evidence.editorial_issues(lead)
     if lead["resources"]["status"] != "feasible":
         reasons.append("验证资源尚不满足")
     if not lead["card"]:
@@ -481,17 +466,23 @@ def blockers(lead):
     if len(lead["grades"]) not in (2, 3):
         reasons.append("须有两至三份独立盲评")
     expected = set(CHECKS)
-    if lead.get("direct") or lead.get("requires_measurement"):
-        expected.add("re-measurer")
     for r in lead["reviews"]:
+        if r.get("version") != lead["version"]:
+            continue
         if r["role"] in expected and r["answer"]["verdict"] == "support":
             expected.discard(r["role"])
         if r["role"] == "librarian" and r["answer"]["novelty"] == "known":
             reasons.append("主张已知")
-        if r["role"] in CHECKS and r["answer"]["verdict"] == "uncertain":
+        if r["role"] in CHECKS | {"auditor", "safety-reader"} and r["answer"]["verdict"] == "uncertain":
             reasons.append("待核查 " + r["task"])
         if r["answer"]["verdict"] == "challenge":
             reasons.append("待处理的反证 " + r["task"])
+    for reply in lead.get("external", []):
+        if reply.get("status") == "complete" and reply.get("version") == lead["version"]:
+            if reply.get("verdict") == "challenge":
+                reasons.append("外审提出反证，须修订后复核")
+            elif not reply.get("disposition") or reply.get("verdict") != "no-objection":
+                reasons.append("尚未核查外审意见 " + reply.get("review_id", ""))
     if expected:
         reasons.append("尚缺 " + "、".join(sorted(expected)))
     return reasons

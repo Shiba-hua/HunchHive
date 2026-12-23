@@ -1,0 +1,220 @@
+"""Counterexamples to accepting a measurement or a draft because a role finished."""
+from __future__ import annotations
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from hunchhive.engine import Hive, blockers
+from hunchhive import dispatch, evidence, presentation
+
+URI = "https://example.invalid/archive"
+METRIC = dict(metric="一致行数", scope="预登记片段", unit="行")
+CLAIM = "不同条件下的预测可能一致。"
+TITLE = "预测的一致性可能与给定条件有关"
+TEST = "在另一个片段独立核对。"
+REFUTE = "若该片段没有同样的差别，撤销推广判断。"
+
+
+class EvidenceTests(unittest.TestCase):
+    def setUp(self):
+        home = Path(self.enterContext(TemporaryDirectory()))
+        self.d = home
+        self.hive = Hive(home/"db", create=True)
+        self.pid = self.hive.new("Fixture only", dict(max_calls=75,max_workers=2,max_minutes=10),
+                                 dict(gpus=0,gpu_hours=0,hours=1,assets=[]))["id"]
+        for n, kind in enumerate(("record", "paper", "experiment")):
+            sid = self.hive.source(self.pid, dict(name=kind,uri=URI+str(n),license="synthetic",
+                version="fixture",kind=kind,verification="unit fixture",access="public",status="active"),
+                f"observation without proposed value {kind}".encode())["id"]
+            self.assertEqual(sid, f"S00{n+1}")
+        self.no_live = self.enterContext(patch("hunchhive.runtime.call", side_effect=AssertionError()))
+        self.counter = 0
+
+    def spec(self, *, uid="HH-001", expected=17, direct=False, tolerance=0):
+        obs = f"共有 {expected} 行预测一致。"
+        d = dict(title=TITLE, claim=CLAIM, test=TEST, falsifier=REFUTE,
+            evidence=[dict(source="S003" if direct else "S001", locator="第一段", text=obs)],
+            measurements=[dict(METRIC, value=expected, denominator=48, tolerance=tolerance, evidence=0)],
+            options=[dict(name="核对",gpus=0,gpu_hours=0,hours=1,assets=[],sufficient=True)],
+            rationale="本机复核完整观察。",
+            card=dict(id=uid, title=TITLE, chapter="比较", status="candidate", kind="conjecture",
+                significance="条件可能影响结果", summary=[CLAIM],
+                evidence=[dict(title="已登记观察", body=[obs])],
+                limitations=[], followups=[dict(question=TEST,body=REFUTE)],
+                data=[dict(title="输入",url=URI+("2" if direct else "0"),body="第一段")],
+                references=[], disclosure="", figures=[]))
+        if direct:
+            d["direct"]="S003"
+            d["card"]["experiment"] = [obs]
+        if tolerance:
+            d["measurements"][0]["precision"]="只在指定的读图精度内比较"
+        return d
+
+    def task(self, role, response, *, lid="HH-001", version=1, model="test", actual="test", **kw):
+        self.counter += 1
+        job = dict(role=role, model=model, lead=lid, version=version, **kw)
+        def invoke(text, name, **options):
+            self.request = json.loads(text.rsplit("\n\n",1)[-1])
+            return dict(status="complete", requested_model=name, actual_model=actual,
+                        result=dict(summary="定向检查的替身回执", verdict="support", **response),
+                        thread="test-"+str(self.counter))
+        return dispatch.run(self.hive,self.pid,job,invoke=invoke)
+
+    def measure(self, value, **kw):
+        rec = dict(METRIC, value=value, denominator=48)
+        rec.update(kw)
+        return self.task("re-measurer", dict(measurements=[rec]), sources=["S001"], focus="独立复算")
+
+    def other_reviews(self, **kwargs):
+        self.task("librarian",dict(novelty="variant",citations=[dict(source="S002", locator="一")]),
+                  sources=["S002"], **kwargs)
+        self.task("peer-reviewer",{}, **kwargs)
+        self.task("auditor",dict(checks=dict.fromkeys(evidence.CHECKS,True)), **kwargs)
+        for _ in range(2):
+            self.task("mock-grader",dict(scientific=3,technical=4,probability=.6), **kwargs)
+
+    def lead(self):
+        return self.hive.get(self.pid)["leads"]["HH-001"]
+
+    def nominate(self):
+        return self.hive.decide(self.pid,"HH-001",1,"nominate","已检查依据与其他解释")
+
+    def test_reproduce_17_vs_23_without_red_team(self):
+        self.hive.propose(self.pid,self.spec())
+        self.assertEqual(self.measure(23)["status"],"complete")
+        self.assertEqual(self.request["targets"],[METRIC])
+        self.assertNotIn("17",str(self.request))
+        self.assertNotIn("48",str(self.request))
+        self.other_reviews()
+        with self.assertRaisesRegex(ValueError,"复测冲突.*17 与 23"):
+            self.nominate()
+        self.assertEqual(self.lead()["reviews"][0]["comparison"][0]["status"],"conflict")
+        self.measure(17)
+        self.assertIn("复测冲突"," ".join(blockers(self.lead())))
+        self.assertEqual(presentation.publishable(self.hive,self.hive.get(self.pid)),[])
+
+    def test_verdict_without_structured_result_is_not_correspondence(self):
+        self.hive.propose(self.pid,self.spec())
+        self.task("re-measurer",{},sources=["S001"],focus="独立复算")
+        self.other_reviews()
+        with self.assertRaisesRegex(ValueError,"尚无同口径复测"):
+            self.nominate()
+        self.measure(17,denominator=49)
+        self.measure(17,scope="其他片段")
+        self.measure(17,unit="百分比")
+        with self.assertRaisesRegex(ValueError,"尚无同口径复测"):
+            self.nominate()
+
+    def test_tolerance_requires_precision_and_can_match(self):
+        spec = self.spec(tolerance=.1)
+        spec["measurements"][0].pop("precision")
+        with self.assertRaisesRegex(ValueError,"依据"):
+            self.hive.propose(self.pid,spec)
+        self.hive.propose(self.pid,self.spec(tolerance=.1))
+        self.measure(16.9)
+        self.other_reviews()
+        self.assertEqual(self.nominate()["status"],"candidate")
+
+    def test_no_typed_target_does_not_silently_skip_numbers(self):
+        spec = self.spec()
+        del spec["measurements"]
+        spec["requires_measurement"] = False
+        self.hive.propose(self.pid,spec)
+        self.other_reviews()
+        with self.assertRaisesRegex(ValueError, "预登记"):
+            self.nominate()
+
+    def test_unbound_or_incomplete_text_is_not_recommended(self):
+        patches = [dict(evidence=[]),dict(data=[]),dict(followups=[]),dict(summary=["另一种说法"]),
+            dict(article_title="强得多的结论"),dict(experiment="尚未进行的实验被写成了结果"),
+            dict(outcome="未经实验的结论"),dict(experimental_claim="虚构的实验"),
+            dict(data=[dict(title="记录",url=URI+"0",body="找不到具体位置")]),
+            dict(evidence=[dict(title="新主张",body=["没有登记的观察"])])]
+        for i,changes in enumerate(patches,1):
+            uid=f"HH-{i:03d}"
+            with self.subTest(uid=uid):
+                spec=self.spec(uid=uid)
+                spec["card"].update(changes)
+                self.hive.propose(self.pid,spec)
+                self.other_reviews(lid=uid)
+                # Inject a successful measurement to isolate manuscript integrity.
+                rec=dict(METRIC,value=17,denominator=48)
+                self.task("re-measurer",{"measurements":[rec]},lid=uid,sources=["S001"],focus="核对")
+                reasons=blockers(self.hive.get(self.pid)["leads"][uid])
+                self.assertTrue(any(t in " ".join(reasons) for t in ("正文","证据","摘要","推翻","来源","实验")))
+        self.no_live.assert_not_called()
+
+    def test_finding_needs_matching_experiment_and_human_decision(self):
+        self.hive.propose(self.pid,self.spec(direct=True))
+        self.other_reviews()
+        self.task("re-measurer",dict(measurements=[dict(METRIC,value=17,denominator=48)]),
+                  sources=["S003"],focus="独立复算")
+        self.nominate()
+        for choice in ("endorse","finding"):
+            with self.assertRaises(ValueError):
+                self.hive.decide(self.pid,"HH-001",1,choice,"无确认")
+            result=self.hive.decide(self.pid,"HH-001",1,choice,"测试记录",human=True)
+        self.assertEqual(result["status"],"finding")
+
+    def test_model_mismatch_has_no_credit(self):
+        self.hive.propose(self.pid,self.spec())
+        result=self.task("peer-reviewer",{},actual="other")
+        self.assertEqual(result["status"],"failed")
+        self.assertFalse(self.lead()["reviews"])
+        self.assertEqual(self.hive.get(self.pid)["tasks"][result["id"]]["identity"],"mismatch")
+        result=self.task("peer-reviewer",{},actual=None)
+        self.assertEqual(result["status"],"complete")
+        self.assertEqual(self.hive.get(self.pid)["tasks"][result["id"]]["identity"],"unverified")
+        result=self.task("peer-reviewer",{},actual=None,require_identity=True)
+        self.assertEqual(result["status"],"failed")
+        self.assertIn("未提供实际型号",result["summary"])
+
+
+    def test_external_opinion_reopens_candidate_and_is_retained_at_selection(self):
+        from hunchhive import controls, selection
+        self.hive.propose(self.pid,self.spec())
+        self.measure(17)
+        self.other_reviews()
+        self.nominate()
+        self.assertIn("selection", self.lead()["decisions"][-1])
+        receipt=controls.external_review(self.hive,self.pid,"HH-001",1,
+                                        {"provider":"dsh","text":"fixture only","status":"complete"})
+        self.assertEqual(self.lead()["status"],"open")
+        with self.assertRaisesRegex(ValueError, "外审"):
+            self.nominate()
+        args=(self.hive,self.pid,"HH-001",1,receipt["review_id"],"no-objection","Confirmed after inspection")
+        with self.assertRaises(ValueError):
+            selection.adjudicate(*args)
+        selection.adjudicate(*args,human=True)
+        self.nominate()
+        recorded=self.lead()["decisions"][-1]["selection"]
+        self.assertEqual(recorded["external"][0]["verdict"],"no-objection")
+        self.assertEqual(len(recorded["impact"]),2)
+        self.assertEqual(len(recorded["subjective_chance"]),2)
+        self.assertEqual(recorded["novelty"][0]["answer"]["novelty"],"variant")
+        self.assertTrue(recorded["evidence_quality"]["checks"])
+        self.assertFalse(self.lead()["decisions"][0]["selection"]["external"])
+        with self.assertRaises(ValueError):
+            selection.adjudicate(*args,human=True)
+        other=controls.external_review(self.hive,self.pid,"HH-001",1,
+                                       {"provider":"dsh","text":"fixture disagrees","status":"complete"})
+        selection.adjudicate(*args[:4], other["review_id"],"challenge","Confirmed challenge",human=True)
+        with self.assertRaisesRegex(ValueError,"反证"):
+            self.nominate()
+
+    def test_measurement_audit_is_substantive(self):
+        self.hive.propose(self.pid,self.spec())
+        self.measure(17)
+        self.task("librarian",dict(novelty="variant",citations=[dict(source="S002",locator="intro")]),
+                  sources=["S002"])
+        self.task("peer-reviewer",{})
+        self.task("auditor",{})
+        for _ in range(2):
+            self.task("mock-grader",dict(scientific=3,technical=4,probability=.6))
+        with self.assertRaisesRegex(ValueError, "审计"):
+            self.nominate()
+        self.task("auditor", {"checks": dict.fromkeys(evidence.CHECKS, True) | {"title":False}})
+        with self.assertRaisesRegex(ValueError, "审计"):
+            self.nominate()

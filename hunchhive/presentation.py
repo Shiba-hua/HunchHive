@@ -7,6 +7,7 @@ import json
 import statistics
 
 from .catalog import render_catalog
+from . import selection
 from .engine import PRESENTABLE, _ids, _use, active, blockers, field, projects, usage
 from .store import dumps, now, require
 
@@ -17,9 +18,20 @@ def _review(r):
     if "scientific" in a:
         grade = (f"科学 {a['scientific']} · 工具 {a['technical']} · "
                  f"取高 {max(a['scientific'], a['technical'])} · 成立概率估计 {a['probability']:.0%}。")
+    if r["role"] == "re-measurer":
+        results = r.get("comparison", [])
+        labels = {"conflict":"数值冲突", "match":"同口径一致", "incomparable":"不可比"}
+        grade = "独立复算，未登记可比的目标值。" if not results else "　".join(
+            f"{c['metric']} · {labels[c['status']]} · 登记 {c['expected']}，复测 "
+            f"{c['observed'] if c['observed'] is not None else '待核对'} {c['unit']}。"
+            for c in results)
     if "novelty" in a:
         grade += f"文献分类 {a['novelty']}。"
-    return {"role": r["role"], "task": r["task"], "verdict": a["verdict"],
+    verdict = a["verdict"]
+    if r["role"] == "re-measurer":
+        verdict = ("challenge" if any(c["status"] == "conflict" for c in results) else
+                   "uncertain" if not results or any(c["status"] == "incomparable" for c in results) else verdict)
+    return {"role": r["role"], "task": r["task"], "verdict": verdict,
             "summary": f"{r['task']} · {grade}{a['summary']}"}
 
 
@@ -42,7 +54,7 @@ def _lead(lead):
     if lead.get("merged_into"):
         notes.insert(0, "已合并至 " + lead["merged_into"])
     item.update(merged_into=lead.get("merged_into"), card=_article(lead), reviews=[_review(r) for r in lead["reviews"]],
-                decisions=lead["decisions"], grades=lead["grades"],
+                decisions=lead["decisions"], grades=lead["grades"], selection=selection.snapshot(lead),
                 history=[{k: h[k] for k in ("version", "status", "title", "reason")} for h in lead["history"]],
                 resources="\n".join(filter(None, notes)))
     for opinion in lead["external"]:
@@ -58,6 +70,8 @@ def snapshot(store):
     for p in states:
         tasks = [{k: t[k] for k in ("id", "role", "status", "lead", "summary", "updated_at", "valid", "version", "sources")}
                  | {"model": t.get("actual_model") or (t["model"] + "（请求）"),
+                    "requested_model": t["model"], "actual_model": t.get("actual_model"),
+                    "identity": t.get("identity", "unverified"),
                     "observations": t.get("answer", {}).get("observations", []) if t["valid"] else []}
                  for t in p["tasks"].values()]
         sources = [{k: s[k] for k in ("id", "name", "uri", "status", "version", "raw")}
@@ -68,7 +82,7 @@ def snapshot(store):
                     "budget": p["budget"], "validation": p["validation"], "usage": usage(p), "tasks": tasks, "messages": msgs,
                     "sources": sources, "events": p["events"], "allocations": p.get("allocations", []),
                     "leads": [_lead(v) for v in sorted(p["leads"].values(), key=_sort)]})
-    return {"updated_at": now(), "projects": out}
+    return {"updated_at": max((p["updated_at"] for p in states), default=now()), "projects": out}
 
 
 def brief(p):

@@ -11,7 +11,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from hunchhive import controls, dispatch, engine, presentation, roles, store
+from hunchhive import controls, dispatch, engine, evidence, presentation, roles, store
 from hunchhive.engine import Hive
 
 
@@ -20,7 +20,9 @@ RAW = b"row,group,wait\n1,A,2\n2,A,4\n3,B,6\n4,B,8"
 MASKED = b"row,group,wait\n1,X,2\n2,X,4\n3,Y,6\n4,Y,8"
 BLIND_FOCUS = "How many records have a wait greater than four?"
 TITLE = "A follow-up on the invented queue records"
-OBSERVATION = "Rows 3 and 4 have a wait greater than four."
+OBSERVATION = "2 of 4 rows have a wait greater than four. These are rows 3 and 4."
+MEASURE = dict(metric="wait greater than four", unit="rows", scope="fixture")
+FALSIFIER = "If the waits are unchanged, discard this explanation."
 CLAIM = "The queue rule may account for the higher waits in this example."
 SOURCE_LOCATOR = "CSV rows 1–4"
 VALIDATION = {"gpus": 0, "gpu_hours": 0, "hours": 1, "assets": ["queue records"]}
@@ -76,15 +78,16 @@ class LifecycleTests(unittest.TestCase):
             "summary": [CLAIM],
             "evidence": [{"title": "Queue records", "body": [OBSERVATION]}],
             "limitations": ["The comparison has yet to be run."],
-            "data": [{"title": "Queue records", "body": "The invented rows used for this fixture.",
+            "data": [{"title": "Queue records", "body": "The invented rows used for this fixture. " + SOURCE_LOCATOR,
                       "url": "https://example.invalid/queue-records"}],
-            "followups": [], "references": [], "disclosure": "", "figures": [],
+            "followups": [{"question": "Compare waits with the queue rule varied.", "body": FALSIFIER}],
+            "references": [], "disclosure": "", "figures": [],
         }
 
     def receipt(self, answer, *, thread=None, **extra):
         return {
             "status": "complete", "reason": "ok", "result": answer,
-            "requested_model": MODEL, "actual_model": "test-model-reported",
+            "requested_model": MODEL, "actual_model": MODEL,
             "thread": thread or f"fixture-thread-{next(self.threads)}",
             "usage": TOKENS, "returncode": 0, **extra,
         }
@@ -169,7 +172,9 @@ class LifecycleTests(unittest.TestCase):
             self.hive.decide(self.pid, lead, 1, "reopen", "Ready.")
         self.hive.decide(self.pid, lead, 1, "reopen", "Narrow the claim.", human=True)
 
-        spec = self.spec(card=self.card(lead), requires_measurement=True, origin=[observation["id"]])
+        spec = self.spec(card=self.card(lead), requires_measurement=True, origin=[observation["id"]],
+                         falsifier=FALSIFIER, measurements=[dict(MEASURE, value=2, tolerance=0,
+                                                               denominator=4, evidence=0)])
         current = self.hive.propose(self.pid, spec, lid=lead, version=1, reason="Limit the scope.")
         self.assertEqual((current["version"], current["resources"]["status"]), (2, "feasible"))
         v2 = {"lead": lead, "version": 2}
@@ -188,15 +193,17 @@ class LifecycleTests(unittest.TestCase):
                   sources=[paper], **v2)
         for role in ("peer-reviewer", "auditor", "safety-reader"):
             with self.subTest(role=role):
-                self.send(role, support, **v2)
+                reply_fields = dict(support, checks=dict.fromkeys(evidence.CHECKS, True)) if role == "auditor" else support
+                self.send(role, reply_fields, **v2)
         self.refuse_dispatch({"role": "re-measurer", "sources": [self.raw], "focus": BLIND_FOCUS,
                               "parents": [captain["id"]], **v2}, reason="独立任务")
 
         def recalculate(material):
-            self.assertEqual(material, {"question": BLIND_FOCUS, "records": [MASKED.decode()]})
+            self.assertEqual(material, {"question": BLIND_FOCUS, "records": [MASKED.decode()], "targets": [MEASURE]})
             rows = material["records"][0].splitlines()[1:]
             count_above_four = sum(int(row.rsplit(",", 1)[-1]) > 4 for row in rows)
-            return {"summary": f"{count_above_four} of {len(rows)} rows exceed four.", "verdict": "support"}
+            return {"summary": f"{count_above_four} of {len(rows)} rows exceed four.", "verdict": "support",
+                    "measurements": [dict(MEASURE, denominator=len(rows), value=count_above_four)]}
 
         measured = self.send("re-measurer", recalculate, sources=[self.raw], focus=BLIND_FOCUS, **v2)
         self.assertEqual(measured["answer"]["summary"], "2 of 4 rows exceed four.")

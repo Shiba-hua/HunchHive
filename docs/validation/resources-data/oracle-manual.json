@@ -1,0 +1,40 @@
+[
+  {
+    "id": "manual-cards-time",
+    "limits": {
+      "gpus": 2,
+      "gpu_hours": null,
+      "hours": null,
+      "assets": []
+    },
+    "options": [
+      {
+        "gpus": null,
+        "gpu_hours": 0.75,
+        "hours": 0.25,
+        "assets": [],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "manual-time-cards",
+    "limits": {
+      "gpus": null,
+      "gpu_hours": null,
+      "hours": 0.25,
+      "assets": []
+    },
+    "options": [
+      {
+        "gpus": 2,
+        "gpu_hours": 0.75,
+        "hours": null,
+        "assets": [],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  }
+]

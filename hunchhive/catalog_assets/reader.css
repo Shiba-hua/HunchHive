@@ -32,6 +32,8 @@ header,footer,.pager,.all,.copy,.mobile summary,.sources summary span,small,.tag
 header,footer {padding:0 var(--gutter); background:var(--paper)}
 header {height:var(--header); position:sticky; top:0; z-index:10; border-bottom:1px solid var(--line)}
 footer {border-top:1px solid var(--line); min-height:100px; gap:16px; flex-wrap:wrap}
+.snapshot {min-width:0; color:var(--body); overflow-wrap:anywhere}
+.snapshot p+p {margin-top:4px}
 header a,header summary,.search,.pager a {display:flex; align-items:center; min-height:44px}
 .brand {text-transform:uppercase; letter-spacing:.07em; gap:9px}
 .brand:after {content:""; height:20px; border-right:1px dashed var(--line); margin:0 16px 0 7px}
@@ -164,11 +166,16 @@ th:first-child,td:first-child {text-align:left}
 .branch .axis {stroke-width:1.2; opacity:.65}
 .branch .ramp {stroke-width:3.5; stroke-linecap:round}
 .branch .rule {stroke:var(--edge); stroke-width:1}
+.drawing:has(> .stat) {overflow:visible}
 .stat, .stat img {display:block; width:100%; height:auto}
 .plate:has(.stat) {padding:28px 14px 8px}
-.numbers {margin-top:8px}
-.numbers {overflow:auto}
+.numbers {margin-top:8px; cursor:auto}
 .numbers summary {text-align:center; padding:6px; font:var(--mono); text-decoration:underline}
+.numbers-scroll {max-height:min(22rem,55vh); max-width:100%; overflow:auto; scrollbar-gutter:stable}
+.numbers table {border-collapse:separate; border-spacing:0}
+.numbers caption {text-align:left; padding:4px 8px; font:var(--mono); color:var(--body)}
+.numbers th {position:sticky; top:0}
+.numbers :is(td,th) {padding-block:6px; overflow-wrap:anywhere}
 dialog,.note {color:var(--ink); background:var(--paper); border:1px solid var(--line)}
 body:has(dialog[open]),body:has(.mobile[open]) {overflow:hidden}
 dialog::backdrop {background:#22211f70}

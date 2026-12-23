@@ -12,6 +12,9 @@
 - [可选外审](docs/external.md) 说明脱敏预览、手动导入和自有桥接程序。
 - [离线目录](docs/catalog.md) 说明分类、证据、图表、排版和引用规则。
 
+- [资料权限](docs/rights.md)、[证据比较](docs/evidence.md)和[遴选记录](docs/selection.md)说明材料、数值和提名各自的检查。
+- [首轮独立验收与修订](docs/validation/first-review.md)保留首轮否决和再次测量的依据。
+
 ## 复刻依据
 
 - [方法对照](docs/methods.md) 按原始资料定位调查、协作、评分和人类参与环节。

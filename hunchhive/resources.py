@@ -99,8 +99,10 @@ def assess(limits: dict, options: list[dict] | None) -> dict:
             bounds = [v for v in (option.get(key), limits.get(key)) if v is not None]
             capacity.append(_number(min(bounds)) if bounds else None)
         gpu_hours = option.get("gpu_hours")
-        if (gpu_hours is not None and all(v is not None for v in capacity)
-                and _exceeds(_number(gpu_hours), capacity[0] * capacity[1])):
+        # Zero cards or zero time bounds capacity by zero even when the other bound is absent.
+        ceiling = (Fraction(0) if 0 in capacity else
+                   capacity[0] * capacity[1] if None not in capacity else None)
+        if gpu_hours is not None and ceiling is not None and _exceeds(_number(gpu_hours), ceiling):
             failures.append("可用卡数与时长不足以完成所需卡时")
         need_assets, available = option.get("assets"), limits.get("assets")
         if need_assets is None:

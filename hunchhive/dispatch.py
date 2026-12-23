@@ -1,17 +1,15 @@
 """Prepare least-context research packets and commit only owned, current answers."""
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
 import secrets
 from functools import partial
-from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 
-from . import roles
-from .engine import (Hive, PRESENTABLE, ACTIVE, _ids, _log_blob, _use, active, distinct,
+from . import evidence, rights, roles
+from .engine import (PRESENTABLE, ACTIVE, _log_blob, _use, active, distinct,
                      elapsed, field, projects, usage)
 from .store import digest, dumps, now, require, schema, seconds, string
 
@@ -28,7 +26,8 @@ def _ready_sources(p, ids):
 
 def packet(store, p, job):
     """There is deliberately no arbitrary extra context switch for blind roles."""
-    schema(job, "role model", "sources lead version focus effort minutes calibration messages parents")
+    schema(job, "role model", "sources lead version focus effort minutes calibration messages parents require_identity")
+    require(type(job.get("require_identity", False)) is bool, "身份核实开关须为布尔值")
     role = job["role"]
     require(role in roles.RULES, "未登记角色")
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", string(job["model"])), "模型名无效")
@@ -58,6 +57,7 @@ def packet(store, p, job):
         src = _use(p, next(iter(ids)), send=True)
         if role == "observer":
             require(src["masked"] and not focus, "直接初读只接收匿名观察材料，不附加定向指令")
+            rights.require_direct(store, p, src)
             return roles.prompt(role, {"material": _excerpt(store, src)}), sorted(ids)
         require(src["kind"] == ("analysis" if role == "revisit" else "tool-output"),
                 "该观察路线需要已有分析或经独立核查的自建工具产物")
@@ -83,7 +83,11 @@ def packet(store, p, job):
                 "复测者应读取原始记录")
         require(ids.intersection(lead["sources"]), "复测需要本线索的原始记录")
         content = [_excerpt(store, s) for s in raw.values()]
-        return roles.prompt(role, {"question": focus, "records": content}), sorted(ids)
+        request = {"question": focus, "records": content}
+        targets = evidence.blind_targets(lead, ids)
+        if targets:
+            request["targets"] = targets
+        return roles.prompt(role, request), sorted(ids)
 
     material = {"commission": p["question"]}
     if focus:
@@ -95,6 +99,10 @@ def packet(store, p, job):
         material["test"] = lead["test"]
         if lead["card"] and role != "librarian":
             material["draft"] = lead["card"]
+        if role == "auditor":
+            material["measurements"] = lead.get("measurements", [])
+            material["falsifier"] = lead.get("falsifier")
+            material["direct"] = lead.get("direct")
         if role == "grave-digger":
             material["previous_decisions"] = lead["decisions"]
     for key in distinct(job.get("messages", [])):
@@ -183,6 +191,10 @@ def _review(lead, t, answer):
     if role not in roles.REVIEW:
         return
     review = dict(role=role, task=t["id"], version=lead["version"], answer=answer)
+    review["sources"] = t["sources"]
+    review["manuscript"] = evidence.manuscript(lead)
+    if role == "re-measurer":
+        review["comparison"] = evidence.compare(lead, answer, t["sources"])
     lead["reviews"].append(review)
     lead["dependencies"] = sorted(set(lead["dependencies"]) | set(t["sources"]))
     if role == "mock-grader":
@@ -214,6 +226,9 @@ def _finish(store, pid, tid, token, result):
                 require(not any(prev.get("thread") == thread for q in projects(db)
                                 for prev in q["tasks"].values()), "上下文已使用")
                 require(result.get("requested_model") == t["model"], "调度模型与回执不符")
+                require(result.get("actual_model") in (None, t["model"]), "实际模型与请求不符，回执不计入核查")
+                require(not t["job"].get("require_identity") or result.get("actual_model") is not None,
+                        "这项工作要求核实模型，回执未提供实际型号")
                 papers = [s for s in t["sources"] if _use(p, s)["kind"] == "paper"]
                 answer = roles.validate(t["role"], result["result"], t["sources"])
                 if t["role"] == "librarian" and answer["novelty"] != "unknown":
@@ -228,6 +243,8 @@ def _finish(store, pid, tid, token, result):
         t.update(status=status, updated_at=stamp, summary=reason,
                  thread=result.get("thread"), actual_model=result.get("actual_model"),
                  usage=result.get("usage") or {}, seconds=seconds(t["started_at"], stamp))
+        t["identity"] = ("unverified" if t["actual_model"] is None else
+                         "matched" if t["actual_model"] == t["model"] else "mismatch")
         t["receipt"] = _log_blob(store, p, dumps(result).encode())
         store.save(db, p, "settle", f"{tid} · {t['role']} · {status}")
     return {"id": tid, "status": status, "summary": reason, "answer": t.get("answer")}
@@ -285,6 +302,10 @@ def recover(store, pid):
         p = store.read(db, pid)
         waiting, orphaned = [], []
         for t in active(p):
+            if t["role"] == "external":
+                # Remote delivery cannot be ruled out by looking at local PID liveness.
+                waiting.append(t["id"])
+                continue
             if _alive(t.get("manager")) or _alive(t.get("pid")):
                 waiting.append(t["id"])
             else:
