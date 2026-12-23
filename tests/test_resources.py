@@ -88,5 +88,43 @@ class ResourceTests(unittest.TestCase):
                          "infeasible")
 
 
+
+class ExactBoundaries(unittest.TestCase):
+    def test_rejects_excess_of_one_on_large_integral_limit(self):
+        for upper, need in ((10**12,10**12+1),(10**18,10**18+1),(1,1.0000000000005)):
+            for k in ("hours", "gpu_hours"):
+                req=dict(gpus=1,hours=need,gpu_hours=need if k=="gpu_hours" else 0,assets=[])
+                with self.subTest(upper=upper,key=k):
+                    self.assertEqual(assess(req | {k: upper},[dict(req,sufficient=True)])["status"],"infeasible")
+                    self.assertEqual(assess(req,[dict(req,sufficient=True)])["status"],"feasible")
+
+
+    def test_small_integer_and_unknown_capacity_grid(self):
+        """An independent bounded enumeration, not a sample of scientist judgements."""
+        from itertools import product
+        tested = 0
+        values = (None, 0, 1, 2, 3)
+        unlimited = (0, 1, 2, 3, 4)
+        for cards, wall, charge in product(values, repeat=3):
+            need = cards, wall, charge
+            choices = [unlimited if n is None else (n,) for n in need]
+            candidates = [(g,t,h) for g,t,h in product(*choices) if h <= g*t]
+            if not candidates:
+                continue  # Internally inconsistent requirements are tested separately.
+            for limit in product(values, repeat=3):
+                def fits(candidate):
+                    return all(cap is None or n <= cap for n,cap in zip(candidate,limit))
+                expected = "unknown"
+                if not any(fits(c) for c in candidates):
+                    expected = "infeasible"
+                elif all(n == 0 or (n is not None and cap is not None) for n, cap in zip(need,limit)):
+                    expected = "feasible"
+                req = dict(gpus=cards,hours=wall,gpu_hours=charge,assets=[],sufficient=True)
+                limits = dict(gpus=limit[0],hours=limit[1],gpu_hours=limit[2],assets=[])
+                self.assertEqual(assess(limits,[req])["status"],expected, (need,limit))
+                tested += 1
+        self.assertEqual(tested,11750)
+
+
 if __name__ == "__main__":
     unittest.main()

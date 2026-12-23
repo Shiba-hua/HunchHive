@@ -13,8 +13,19 @@ def _number(value: int | float) -> Fraction:
 
 
 def _exceeds(a: Fraction, b: Fraction) -> bool:
-    # 仅容忍极小的相对浮点误差；零边界仍精确比较。
-    return a > b and a - b > max(abs(a), abs(b)) / 10**12
+    # Never waive an excess on an integral boundary, even for very large integers.
+    if a <= b:
+        return False
+    if a.denominator == 1 or b.denominator == 1:
+        return True
+    # Only non-integral binary-float arithmetic (e.g. 0.1 + 0.2) may round
+    # to an immediately adjacent value. Bound this by one representable step,
+    # not a relative tolerance that grows to multiple whole hours.
+    try:
+        step = min(math.ulp(float(a)), math.ulp(float(b)))
+    except OverflowError:
+        return True
+    return a - b > Fraction.from_float(step)
 
 
 def _validate_fields(values: dict, allowed: set[str], label: str) -> None:

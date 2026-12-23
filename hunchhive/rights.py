@@ -133,6 +133,22 @@ class Index:
                 grant.get("scope") == _scope(grant.get("project"), item) and
                 (grant["project"] == pid or item["access"] == "public")), "材料受限，须有新的明确授权")
 
+    def verify_inputs(self, pid, ids, *, send=False):
+        """Rebuild the effective authority for every root and parent at the time of use."""
+        seen, pending = set(), set(ids)
+        while pending:
+            sid = pending.pop()
+            if sid in seen:
+                continue
+            seen.add(sid)
+            require(self.owner.get(sid) == pid, "未登记或不属于本委托的材料")
+            item = self.items[sid]
+            require(item["status"] == "active", f"{sid} 未核实或已失效")
+            require(not send or item["access"] in {"public", "authorized"}, f"{sid} 只可在本地使用")
+            self.check(pid, item)
+            pending.update(item.get("parents", ()))
+        return seen
+
     def check_tool(self, item):
         if item["kind"] != "tool-output":
             require(not any(k in item for k in ("benchmark", "code", "check")), "工具附属字段仅用于工具产物")
@@ -361,3 +377,21 @@ def validate_measurements(store, pid, lead, index):
     for review in lead["reviews"]:
         if review["role"] == "re-measurer" and review.get("version") == lead["version"]:
             require_measurement(store, pid, review.get("sources", []), index=index)
+
+
+def quarantine_changed_tools(store, db, added):
+    """A new alias can disqualify an independent validation set after registration."""
+    index = Index(db)
+    affected = set()
+    for sid in index.related(added, downstream=True):
+        item = index.items[sid]
+        if item["kind"] != "tool-output" or item["status"] != "active":
+            continue
+        try:
+            index.verify_inputs(index.owner[sid], [sid])
+        except ValueError:
+            affected.update(index.related(item, downstream=True))
+    if affected:
+        _apply(store, db, index, affected, affected, "blocked",
+               "新材料改变了工具输入或对照的独立性，须重新核查")
+    return sorted(affected)

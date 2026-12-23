@@ -361,3 +361,72 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(report["review_tasks"],pair)
             with self.assertRaises(ValueError):
                 selection.record_audit(*args,payload)
+
+    def test_blind_check_is_not_full_peer_review(self):
+        from hunchhive import selection
+        self.hive.propose(self.pid,self.spec())
+        self.measure(17)
+        self.task("librarian",dict(novelty="variant",citations=[dict(source="S002",locator="intro")]),
+                  sources=["S002"])
+        self.task("auditor",dict(checks=dict.fromkeys(evidence.CHECKS,True)))
+        for _ in range(2):
+            self.task("mock-grader",dict(scientific=4,technical=3,probability=.5))
+        pair=[]
+        for _ in range(2):
+            pair.append(self.task("peer-reviewer",{},blind_check=True)["id"])
+            with self.assertRaisesRegex(ValueError,"peer-reviewer"):
+                self.nominate()
+        selection.record_audit(self.hive,self.pid,"HH-001",1,dict(
+            cohort="high-rated",selection_reason="fixture",review_tasks=pair))
+        with self.assertRaisesRegex(ValueError,"peer-reviewer"):
+            self.nominate()
+        self.task("peer-reviewer",{})
+        self.assertIn("draft",self.request)
+        self.nominate()
+
+    def test_second_failing_check_cannot_hide_behind_positive_audit(self):
+        self.hive.propose(self.pid,self.spec())
+        self.measure(17)
+        self.other_reviews()
+        self.nominate()
+        checks = dict.fromkeys(evidence.CHECKS,True)
+        result = self.task("auditor",dict(checks=checks | {"measurements":False}))
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(self.lead()["status"],"open")
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError,"未通过项.*measurements"):
+                self.nominate()
+            self.task("auditor",dict(checks=checks))
+        self.assertEqual(presentation.publishable(self.hive,self.hive.get(self.pid)),[])
+
+    def test_unusable_later_alias_quarantines_tool_and_its_children(self):
+        n=0
+        def add(kind,raw,**kw):
+            nonlocal n
+            n+=1
+            return self.hive.source(self.pid,dict(kind=kind,name=kind,uri=f"urn:materials:{n}",
+                version="1",verification="fixture",access="public",status="active",
+                license="test",**kw),raw)["id"]
+        raw=add("record",b"row input")
+        code=add("code",b"code fixture")
+        control=add("benchmark",b"validation record")
+        tool=add("tool-output",b"product",parents=[raw,code,control],
+                 check="passed",code=code,benchmark=control)
+        child=add("analysis",b"next",parents=[tool])
+        doc=self.spec()
+        doc.pop("card")
+        doc["evidence"][0]["source"]=child
+        self.hive.propose(self.pid,doc)
+        job=dict(role="compare",model="test",sources=[tool])
+        self.assertIn("product",dispatch.preview(self.hive,self.pid,job)["prompt"])
+        add("analysis",b"validation record")
+        for sid in (tool,child):
+            self.assertEqual(self.hive.get(self.pid)["sources"][sid]["status"],"blocked")
+            with self.assertRaises(ValueError):
+                dispatch.preview(self.hive,self.pid,dict(role="captain",model="test",sources=[sid]))
+        self.assertEqual(self.lead()["status"],"invalid")
+        with self.assertRaises(ValueError):
+            dispatch.preview(self.hive,self.pid,job)
+        with self.assertRaises(ValueError):
+            dispatch.run(self.hive,self.pid,job)
+        self.no_live.assert_not_called()

@@ -26,6 +26,15 @@ def _ready_sources(p, ids):
 
 
 def packet(store, p, job):
+    text, ids = _assemble(store, p, job)
+    with store.transaction(False) as db:
+        index = rights.Index(db)
+        index.verify_inputs(p["id"], ids, send=True)
+        require(all(index.items[key] == p["sources"][key] for key in ids), "组包期间材料版本已改变")
+    return text, ids
+
+
+def _assemble(store, p, job):
     """There is deliberately no arbitrary extra context switch for blind roles."""
     schema(job, "role model", "sources lead version focus effort minutes calibration messages parents require_identity blind_check")
     require(type(job.get("require_identity", False)) is bool, "身份核实开关须为布尔值")
@@ -247,13 +256,15 @@ def _finish(store, pid, tid, token, result):
                 require(result.get("actual_model") in (None, t["model"]), "实际模型与请求不符，回执不计入核查")
                 require(not t["job"].get("require_identity") or result.get("actual_model") is not None,
                         "这项工作要求核实模型，回执未提供实际型号")
+                permissions = rights.Index(db)
+                permissions.verify_inputs(pid, t["sources"], send=True)
                 papers = [s for s in t["sources"] if _use(p, s)["kind"] == "paper"]
                 answer = roles.validate(t["role"], result["result"], t["sources"])
                 if t["role"] == "librarian" and answer["novelty"] != "unknown":
                     require(any(c["source"] in papers for c in answer["citations"]),
                             "文献结论至少须有一项来自本次所读的原始文献")
                 if t["role"] == "re-measurer":
-                    rights.require_measurement(store, pid, t["sources"], index=rights.Index(db))
+                    rights.require_measurement(store, pid, t["sources"], index=permissions)
                 t["answer"] = answer
                 reason = answer["summary"]
                 if lead:

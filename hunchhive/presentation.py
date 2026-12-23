@@ -190,6 +190,7 @@ def _export_catalog(store, pid, path, history, originals):
             for lead in current["leads"].values():
                 if lead["status"] in PRESENTABLE and not lead.get("merged_into"):
                     evidence.require_sources(lead["card"], lead["sources"], current["sources"])
+                    index.verify_inputs(pid, _ids(lead), send=True)
                     rights.validate_measurements(store, pid, lead, index)
                     for sid in _ids(lead):
                         src = _use(current, sid)

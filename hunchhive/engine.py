@@ -8,7 +8,7 @@ import re
 from copy import deepcopy
 from urllib.parse import urlsplit
 
-from . import evidence, selection
+from . import evidence, rights, selection
 from .catalog import validate_card
 from .resources import assess, validate_limits, charged, within_allowance
 from .store import Store, digest, dumps, now, require, schema, seconds, string
@@ -214,6 +214,7 @@ class Hive(Store):
             require(p["status"] != "closed" or meta["status"] in INVALID, "项目已结束")
             index = rights.Index(db)
             parents = distinct(meta.get("parents", []))
+            index.verify_inputs(pid, parents)
             for parent in parents:
                 src = _use(p, parent)
                 index.check(pid, src)
@@ -242,6 +243,10 @@ class Hive(Store):
                 result.update(rights.propagate(self, db, item, meta["status"], meta["verification"]))
             elif item["access"] != "public":
                 result.update(rights.restrict(self, db, item))
+            if meta["status"] == "active":
+                quarantined = rights.quarantine_changed_tools(self, db, item)
+                if quarantined:
+                    result["blocked_tools"] = quarantined
             return result
 
     def invalidate(self, pid, sid, status, reason):
@@ -287,6 +292,7 @@ class Hive(Store):
                 refs.append(sid)
             if spec["options"]:
                 string(spec.get("rationale"), "资源估算与可检验范围的依据")
+            rights.Index(db).verify_inputs(pid, refs)
             estimate = assess(p["validation"], spec["options"])
             history, ver = [], 1
             if lid is not None:
@@ -346,6 +352,7 @@ class Hive(Store):
                 ids.update(_ids(lead))
             for k in ids:
                 _use(p, k)
+            rights.Index(db).verify_inputs(pid, ids)
             mid = f"M{1+len(p['messages']):03d}"
             msg = dict(id=mid, author=author, body=string(body), lead=lid, reply=reply, at=now(),
                        version=lead["version"] if lead else None, sources=sorted(ids), valid=True)
@@ -437,7 +444,9 @@ class Hive(Store):
                 require(lead["status"] not in {"hold", "reject"}, "先重新打开线索")
                 require(not any(t["lead"] == lid for t in active(p)), "核查尚未完成")
                 from . import rights
-                rights.validate_measurements(self, pid, lead, rights.Index(db))
+                index = rights.Index(db)
+                index.verify_inputs(pid, _ids(lead), send=True)
+                rights.validate_measurements(self, pid, lead, index)
                 if lead["card"]:
                     evidence.require_sources(lead["card"], lead["sources"], p["sources"])
                 require(not blockers(lead), " · ".join(blockers(lead)))
@@ -474,7 +483,8 @@ def blockers(lead):
     for r in lead["reviews"]:
         if r.get("version") != lead["version"]:
             continue
-        if r["role"] in expected and r["answer"]["verdict"] == "support":
+        if (r["role"] in expected and r["answer"]["verdict"] == "support" and not r.get("blind_check")
+                and r.get("manuscript") == evidence.manuscript(lead)):
             expected.discard(r["role"])
         if r["role"] == "librarian" and r["answer"]["novelty"] == "known":
             reasons.append("主张已知")

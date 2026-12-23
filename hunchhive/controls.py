@@ -29,6 +29,7 @@ def reserve(store, pid, spec):
         require(p["status"] == "running", "新工作需要处于运行中的委托")
         for sid in spec["sources"]:
             _use(p, sid)
+        Index(db).verify_inputs(pid, spec["sources"])
         allocations = p.setdefault("allocations", [])
         current = [j for j in allocations if not j.get("closed_at")]
         b = p["budget"]
