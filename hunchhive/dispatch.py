@@ -1,0 +1,295 @@
+"""Prepare least-context research packets and commit only owned, current answers."""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import secrets
+from functools import partial
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from . import roles
+from .engine import (Hive, PRESENTABLE, ACTIVE, _ids, _log_blob, _use, active, distinct,
+                     elapsed, field, projects, usage)
+from .store import digest, dumps, now, require, schema, seconds, string
+
+
+def _excerpt(store, src):
+    data = store.load(src["view"])
+    require(len(data) <= 950000, "大文件请另附可回查的文本选段")
+    return string(data.decode("utf-8"), "可读材料", 300000)
+
+
+def _ready_sources(p, ids):
+    return {s: _use(p, s, send=True) for s in sorted(ids)}
+
+
+def packet(store, p, job):
+    """There is deliberately no arbitrary extra context switch for blind roles."""
+    schema(job, "role model", "sources lead version focus effort minutes calibration messages parents")
+    role = job["role"]
+    require(role in roles.RULES, "未登记角色")
+    require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", string(job["model"])), "模型名无效")
+    require(job.get("effort", "medium") in ("minimal", "low", "medium", "high", "xhigh"), "推理档位无效")
+    minutes = job.get("minutes", 5)
+    require(type(minutes) in (float, int) and math.isfinite(minutes) and minutes > 0, "派工时限无效")
+    ids = set(distinct(job.get("sources", [])))
+    focus = job.get("focus")
+    if focus is not None:
+        string(focus, "任务", 4000)
+    lid = job.get("lead")
+    lead = field(p["leads"], lid, "线索") if lid else None
+    if lead:
+        require(job.get("version") == lead["version"], "派工版本与当前线索不符")
+        require(lead["status"] != "invalid", "无效线索不能作为研究依据")
+        if role == "grave-digger":
+            require(lead["status"] in ("hold", "reject"), "旧案须已搁置或否决")
+        if role in roles.REVIEW:
+            require(lead["status"] not in {"hold", "reject"}, "暂存线索先交给旧案复查员")
+    else:
+        require(role not in roles.REVIEW | {"grave-digger"} and "version" not in job, "需要线索和准确版本")
+    require(role not in roles.BLIND or not ("messages" in job or "parents" in job),
+            "独立任务不能带入历史消息或他人的答案")
+    require("calibration" not in job or role == "mock-grader", "仅盲评可带人工校准样例")
+    if role in roles.OBSERVERS:
+        require(not lid and len(ids) == 1, "初读每次只看一份材料")
+        src = _use(p, next(iter(ids)), send=True)
+        if role == "observer":
+            require(src["masked"] and not focus, "直接初读只接收匿名观察材料，不附加定向指令")
+            return roles.prompt(role, {"material": _excerpt(store, src)}), sorted(ids)
+        require(src["kind"] == ("analysis" if role == "revisit" else "tool-output"),
+                "该观察路线需要已有分析或经独立核查的自建工具产物")
+    if role == "mock-grader":
+        require(not focus and not ids, "盲评不允许外加身份、偏好或上下文")
+        require(len(lead["grades"]) + sum(t["role"] == role and t["lead"] == lid and
+                t["version"] == lead["version"] for t in active(p)) < 3, "本版已有三份盲评或在途委托")
+        ids.update(lead["sources"])
+        _ready_sources(p, ids)
+        material = {"claim": lead["claim"], "evidence": [e["text"] for e in lead["evidence"]]}
+        if "calibration" in job:
+            key = job["calibration"]
+            src = _use(p, key, send=True)
+            require(src["kind"] == "human-calibration" and src["masked"] and key not in ids,
+                    "使用单独登记并除去作者标记的人工校准案例")
+            ids.add(key)
+            material["calibration"] = _excerpt(store, src)
+        return roles.prompt(role, material), sorted(ids)
+    if role == "re-measurer":
+        require(focus and ids, "请指定原材料和中性复测问题，隐去目标答案")
+        raw = _ready_sources(p, ids)
+        require(all(s["kind"] in {"raw", "record", "experiment", "benchmark"} for s in raw.values()),
+                "复测者应读取原始记录")
+        require(ids.intersection(lead["sources"]), "复测需要本线索的原始记录")
+        content = [_excerpt(store, s) for s in raw.values()]
+        return roles.prompt(role, {"question": focus, "records": content}), sorted(ids)
+
+    material = {"commission": p["question"]}
+    if focus:
+        material["task"] = focus
+    if lead:
+        ids.update(lead["sources"])
+        material["claim"] = lead["claim"]
+        material["evidence"] = lead["evidence"]
+        material["test"] = lead["test"]
+        if lead["card"] and role != "librarian":
+            material["draft"] = lead["card"]
+        if role == "grave-digger":
+            material["previous_decisions"] = lead["decisions"]
+    for key in distinct(job.get("messages", [])):
+        note = next((m for m in p["messages"] if m["id"] == key), None)
+        require(note and note["valid"], "无效的讨论记录")
+        if note["lead"]:
+            require(note["version"] == p["leads"][note["lead"]]["version"], "讨论对应旧版本")
+        material.setdefault("discussion", []).append(note["body"])
+        ids.update(note["sources"])
+    for key in distinct(job.get("parents", [])):
+        parent = field(p["tasks"], key, "前序任务")
+        require(parent["valid"] and parent["status"] == "complete", "前序任务尚未完成或已过期")
+        if parent["lead"]:
+            require(parent["version"] == p["leads"][parent["lead"]]["version"], "前序工作对应旧版本")
+        ids.update(parent["sources"])
+        material.setdefault("notes", []).append(parent["answer"])
+    raw = _ready_sources(p, ids)
+    if role == "librarian":
+        require(any(s["kind"] == "paper" for s in raw.values()), "先通过 Codex 检索并登记有效的原始文献")
+    material["sources"] = [
+        {**{k: s[k] for k in ("id", "name", "uri", "version", "license", "kind")},
+         "excerpt": _excerpt(store, s)} for s in raw.values()]
+    return roles.prompt(role, material), sorted(ids)
+
+
+def _preflight(db, p, job):
+    require(p["status"] == "running", "当前委托不接受派工")
+    b = p["budget"]
+    left = b["max_minutes"]*60 - elapsed(p)
+    require(left > 0, "调查时限已到")
+    require(len(p["tasks"]) < b["max_calls"], "调查调用预算不足")
+    require(len(active(p)) < b["max_workers"], "已达到委托并发上限")
+    require(sum(len(active(a)) for a in projects(db)) < 128, "已达到工作区并发上限")
+    return left
+
+
+def preview(store, pid, job):
+    with store.transaction(False) as db:
+        p = store.read(db, pid)
+        _preflight(db, p, job)
+        text, keys = packet(store, p, job)
+        return {"prompt": text, "sources": keys, "digest": digest(job)}
+
+
+def _reserve(store, pid, job):
+    with store.transaction() as db:
+        p = store.read(db, pid)
+        text, keys = packet(store, p, job)
+        left = _preflight(db, p, job)
+        tid = f"T{len(p['tasks'])+1:04d}"
+        token = secrets.token_hex(16)
+        stamp = now()
+        ref = _log_blob(store, p, text.encode())
+        timeout = min(left, job.get("minutes", 5)*60)
+        p["tasks"][tid] = dict(id=tid, role=job["role"], model=job["model"], status="running",
+            lead=job.get("lead"), version=job.get("version"), summary="等待返回", updated_at=stamp,
+            started_at=stamp, timeout=timeout, sources=keys, job=job, prompt=ref, valid=True,
+            owner=digest(token), manager=os.getpid(), pid=None)
+        store.save(db, p, "dispatch", f"{tid} · {job['role']} · {job['model']}")
+    return tid, token, text, timeout
+
+
+def _owned(p, tid, token):
+    t = field(p["tasks"], tid)
+    require(t["owner"] == digest(token), "任务归属不符")
+    return t
+
+
+def _started(store, pid, tid, token, child):
+    with store.transaction() as db:
+        p = store.read(db, pid)
+        t = _owned(p, tid, token)
+        require(t["status"] == "running", "已经停止派工")
+        t.update(pid=child, updated_at=now())
+        store.save(db, p, "start", tid)
+
+
+def _cancelled(store, pid, tid, token):
+    p = store.get(pid)
+    return (p["status"] != "running" or _owned(p, tid, token)["status"] != "running" or
+            elapsed(p) >= p["budget"]["max_minutes"]*60)
+
+
+def _review(lead, t, answer):
+    role = t["role"]
+    if role not in roles.REVIEW:
+        return
+    review = dict(role=role, task=t["id"], version=lead["version"], answer=answer)
+    lead["reviews"].append(review)
+    lead["dependencies"] = sorted(set(lead["dependencies"]) | set(t["sources"]))
+    if role == "mock-grader":
+        grade = dict(score=max(answer["scientific"], answer["technical"]), **answer,
+                     calibration=t["job"].get("calibration"), task=t["id"])
+        lead["grades"].append(grade)
+    if lead["status"] in PRESENTABLE:
+        lead.update(status="open", reason="新增核查意见，待重新审议")
+
+
+def _finish(store, pid, tid, token, result):
+    with store.transaction() as db:
+        p = store.read(db, pid)
+        t = _owned(p, tid, token)
+        require(t["status"] in ACTIVE, "任务已结算，不能再次提交")
+        stamp = now()
+        lead = p["leads"].get(t["lead"])
+        status, reason = result.get("status", "failed"), result.get("reason") or "任务没有完整答复"
+        try:
+            require(status in {"complete", "cancelled", "timeout", "failed"}, "未知运行结果")
+            if t["status"] != "running" or not t["valid"] or p["status"] != "running" or (
+                    lead and t["version"] != lead["version"]):
+                status, reason = "cancelled", "已暂停、资料失效或版本改变"
+            elif (elapsed(p) >= p["budget"]["max_minutes"]*60 or
+                  seconds(t["started_at"], stamp) >= t["timeout"]):
+                status, reason = "timeout", "超出调查时限"
+            elif status == "complete":
+                thread = string(result.get("thread"), "独立上下文标识", 180)
+                require(not any(prev.get("thread") == thread for q in projects(db)
+                                for prev in q["tasks"].values()), "上下文已使用")
+                require(result.get("requested_model") == t["model"], "调度模型与回执不符")
+                papers = [s for s in t["sources"] if _use(p, s)["kind"] == "paper"]
+                answer = roles.validate(t["role"], result["result"], t["sources"])
+                if t["role"] == "librarian" and answer["novelty"] != "unknown":
+                    require(any(c["source"] in papers for c in answer["citations"]),
+                            "文献结论至少须有一项来自本次所读的原始文献")
+                t["answer"] = answer
+                reason = answer["summary"]
+                if lead:
+                    _review(lead, t, answer)
+        except (KeyError, TypeError, ValueError) as exc:
+            status, reason = "failed", "答复无效 · " + str(exc)[:240]
+        t.update(status=status, updated_at=stamp, summary=reason,
+                 thread=result.get("thread"), actual_model=result.get("actual_model"),
+                 usage=result.get("usage") or {}, seconds=seconds(t["started_at"], stamp))
+        t["receipt"] = _log_blob(store, p, dumps(result).encode())
+        store.save(db, p, "settle", f"{tid} · {t['role']} · {status}")
+    return {"id": tid, "status": status, "summary": reason, "answer": t.get("answer")}
+
+
+def run(store, pid, job, *, invoke=None):
+    """A slot lasts until the child has exited. Never relaunch an interrupted task."""
+    if invoke is None:
+        from .runtime import call as invoke
+    tid, token, text, timeout = _reserve(store, pid, job)
+    try:
+        if _cancelled(store, pid, tid, token):
+            return _finish(store, pid, tid, token, {"status": "cancelled"})
+        result = invoke(text, job["model"], effort=job.get("effort", "medium"), timeout=timeout,
+                        on_start=partial(_started, store, pid, tid, token),
+                        cancelled=partial(_cancelled, store, pid, tid, token))
+        return _finish(store, pid, tid, token, result)
+    except BaseException as exc:
+        # An abrupt process exit is reconciled explicitly by recover().
+        if store.get(pid)["tasks"][tid]["status"] in ACTIVE:
+            _finish(store, pid, tid, token, dict(status="failed", reason=type(exc).__name__))
+        raise
+
+
+def batch(store, pid, jobs, *, invoke=None):
+    require(isinstance(jobs, list) and jobs, "需要非空派工数组")
+    p = store.get(pid)
+    require(len(jobs) <= p["budget"]["max_calls"] - len(p["tasks"]), "派工数组超过剩余调用次数")
+    for job in jobs:
+        packet(store, p, job)
+    def single(job):
+        try:
+            return run(store, pid, job, invoke=invoke)
+        except (ValueError, OSError) as e:
+            return {"status": "blocked", "reason": str(e)}
+    with ThreadPoolExecutor(max_workers=min(p["budget"]["max_workers"], len(jobs))) as pool:
+        return list(pool.map(single, jobs))
+
+
+def _alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def recover(store, pid):
+    """Local workers only. Never signal by PID on recovery, even on PID reuse."""
+    with store.transaction() as db:
+        p = store.read(db, pid)
+        waiting, orphaned = [], []
+        for t in active(p):
+            if _alive(t.get("manager")) or _alive(t.get("pid")):
+                waiting.append(t["id"])
+            else:
+                orphaned.append(t["id"])
+                t.update(status="failed", summary="中断后已核实本机执行进程退出，未重新派工", updated_at=now())
+        if orphaned:
+            store.save(db, p, "recover", "已确认退出 " + "、".join(orphaned))
+        return {"pending": waiting, "retired": orphaned, "usage": usage(p)}

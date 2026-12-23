@@ -1,0 +1,26 @@
+# Codex 运行时
+
+`hunchhive.runtime.call(prompt, model, *, effort="medium", timeout=180.0, on_start=..., cancelled=...)` 适用于 macOS 和 Linux，要求 Python 3.11 或更新版本。运行时从 `PATH` 的绝对目录查找 Codex，在私有临时工作目录中运行，每次调用使用独立会话。
+
+## 登录检查与执行
+
+每次调用先执行只读的 `codex login status`。只有命令成功退出且返回 `Logged in using ChatGPT` 才启动推理。检查和推理使用同一份精简环境，保留 Codex 定位现有登录状态所需的目录和可执行文件搜索路径。保留不含用户信息、路径参数或查询字符串的网络代理设置，便于在受管网络中连接。API 密钥和端点覆盖不会传入。运行时通过 CLI 查询登录方式，无需访问凭据文件、选择凭据存储或更改登录。参见 [Codex 登录状态实现](https://github.com/openai/codex/blob/main/codex-rs/cli/src/login.rs)。
+
+推理使用内置 OpenAI 提供方和默认服务档位，以 `codex exec --ignore-user-config --ephemeral --skip-git-repo-check --sandbox read-only` 启动。提示词以 UTF-8 原样写入 stdin。命令参数和配置由运行时组装，禁用审批升级、命令执行、联网搜索、插件、连接器、钩子、记忆和子代理。临时工作目录与项目配置隔离，exec 跳过用户配置，不转发上层进程的 MCP 连接环境变量。Codex 仍受系统和组织托管配置约束。部署端需确保这些配置不会额外加载 MCP 或钩子，并确保状态检查与 exec 选中同一 ChatGPT 登录。参见 [Codex 配置层](https://developers.openai.com/zh-Hans/docs/config-file/config-basic)。
+
+`on_start(pid)` 在推理进程创建后立即调用，先于写入提示词。登录状态检查和推理共用单调时钟测量的超时预算。运行时启动前检查 `cancelled()`，等待进程时每 0.3 秒检查一次。回调应快速返回。取消、超时、中断或处理出错时，运行时终止对应的进程组并回收其主进程。
+
+## 结果契约
+
+- `status` 为 `complete`、`failed`、`cancelled` 或 `timeout`。`reason` 是固定诊断码，例如 `ok`、`subscription_login_required`、`invalid_final_json` 或 `timeout`。
+- `result` 只在成功时有值。运行时要求单个完整回合、一次最终消息以及退出码 0。最终消息必须整段为一个 JSON 对象，可含 JSON 空白。显式标记为 `commentary` 的消息和推理项在验证事件结构后丢弃。无阶段标记的已完成助手消息按最终消息处理。
+- 重复键、非有限数值、无效 UTF-8、尾随正文、代码围栏、多个最终消息、工具事件、未知事件和事件顺序错误均使该次调用失败。单条事件上限 2 MiB，整个事件流上限 8 MiB。运行时不记录提示词、原始 JSONL、标准错误或登录检查的输出。
+- `thread` 为已验证的线程 ID，`usage` 为已报告且通过结构验证的 token 计数。调用方可据此记账。没有可用信息时分别为 `None` 和空字典。
+- `requested_model` 记录传给 CLI 的模型。`actual_model` 只取受支持的线程或回合事件显式报告的 `model` 字段，缺失时为 `None`。探针格式的常规 JSONL 可能省略该字段。参见 [Codex JSONL 事件定义](https://github.com/openai/codex/blob/main/codex-rs/exec/src/exec_events.rs)。
+- `elapsed` 以秒计。`returncode` 为运行时取得的推理进程退出码，未取得时为 `None`。引擎负责校验最终对象的业务字段。
+
+运行时测试通过 `PATH` 注入假 Codex，覆盖登录检查、启动约束、事件校验和进程清理。
+
+```sh
+python3 -m unittest discover -s tests -p test_runtime.py
+```

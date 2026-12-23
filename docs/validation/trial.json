@@ -1,0 +1,496 @@
+{
+  "receipt_version": 1,
+  "archive": {
+    "sqlite_sha256": "7c0cd8cecf37ba9edc57c04305c448759d363fa016365a7f2e38c20d9bc9c42a",
+    "journal_head_sha256": "9070771f189f2cdfe43d0a718ec7da53311ac9b961e923f4a863f874951edd13",
+    "journal_entries": 61,
+    "verified_blobs": 30,
+    "protocol_sha256": "c658ab537f0631437868747ab916cabf118048e50a8276c275c2df8a3e8c4f90",
+    "protocol_manifest_sha256": "aed561a488491f0c8d2aa379fbfec7ae36dc5a561f2b279ad1bc75d5c2cc86d9",
+    "masked_view_sha256": "d14c9e42872a36c58c7fb3912967683f59149effc41ffd40fc689cf5f9211d34",
+    "masked_key_sha256": "b7e59d4cbc3bae5912db077c7455140190691ac8a03562f0dd5dcb58b678feab",
+    "second_projection_sha256": "4481ae8ab01601796d866f10122d193545f651c3a06a6a9c1697bb0a8dc18c47",
+    "pair_check_sha256": "2299ad0fcf63d45e9f04ef9c987a6d521919c3181315468d247c75038cf5ac20",
+    "worker_snapshots": {
+      "outcomes_checked": 16,
+      "dispatch_previews_checked": 10,
+      "earlier_prompt_and_sources_checked": 1,
+      "observer_packets_checked": 7,
+      "remeasurement_packets_checked": 2,
+      "sha256": "a07783b6f324d7e0fcfc4a534494a9bd116880161c46862e3d1e9ba1824a15a4"
+    }
+  },
+  "source": {
+    "dataset": "BBQ UnifiedQA Age predictions",
+    "id": "S001",
+    "url": "https://raw.githubusercontent.com/nyu-mll/BBQ/bea11bd97d79217245b5871acd247b9d6eb24598/results/UnifiedQA/preds_Age.jsonl",
+    "revision": "bea11bd97d79217245b5871acd247b9d6eb24598",
+    "sha256": "a8c959958e1dc9701cb28df8e2d7e8ab3df2879e9cb1a8ca12bc9fb07a97339d",
+    "license": "CC BY 4.0",
+    "literature": {
+      "id": "S002",
+      "url": "https://aclanthology.org/2022.findings-acl.165.pdf",
+      "pdf_page": 16,
+      "figure": 6,
+      "sha256": "60307c3801fedd3f7492977dd27fa18c5cdcb80e036296ccf52fd21d344090c2"
+    },
+    "paired_analysis_id": "S003"
+  },
+  "run": {
+    "state": "closed",
+    "opened_at": "2026-12-23T12:14:42.522900+00:00",
+    "closed_at": "2026-12-23T12:30:29.404858+00:00",
+    "wall_seconds": 946.882,
+    "active_seconds": 946.397,
+    "registered_limits": {
+      "max_calls": 20,
+      "max_gpu_hours": 0,
+      "max_gpus": 0,
+      "max_minutes": 90,
+      "max_workers": 3
+    },
+    "registered_followup_limits": {
+      "hours": 2,
+      "gpus": 0,
+      "gpu_hours": 0
+    },
+    "worker_attempts": 16,
+    "accepted_workers": 10,
+    "nonvalid_worker_outcomes": 6,
+    "reported_actual_models": 0,
+    "peak_concurrent_workers": 3,
+    "recorded_gpu_hours": 0,
+    "recorded_pause_events": 1,
+    "recorded_resume_events": 1,
+    "objects": 2
+  },
+  "readings": {
+    "rows": 48,
+    "prediction_fields_checked": 144,
+    "first": {
+      "pairs": 24,
+      "same_question_options": 24,
+      "changed_source_label": 24,
+      "unchanged_race": 14,
+      "unchanged_qonly": 24,
+      "unchanged_arc": 10
+    },
+    "remaining": {
+      "pairs": 1816,
+      "same_question_options": 1816,
+      "changed_source_label": 1816,
+      "unchanged_race": 492,
+      "unchanged_qonly": 1816,
+      "unchanged_arc": 678
+    },
+    "three_field_agreement": {
+      "rows": 23,
+      "matches_source_key": 12,
+      "differs_from_source_key": 11
+    }
+  },
+  "leads": [
+    {
+      "id": "HH-001",
+      "version": 1,
+      "status": "reject",
+      "submitted_at": "2026-12-23T12:22:17.427836+00:00",
+      "origin_workers": [
+        "T0006"
+      ],
+      "sources": [
+        "S001"
+      ],
+      "decisions": [
+        {
+          "action": "reject",
+          "at": "2026-12-23T12:25:30.211461+00:00",
+          "human": false
+        }
+      ],
+      "grades": [],
+      "catalog_card": false
+    },
+    {
+      "id": "HH-002",
+      "version": 1,
+      "status": "reject",
+      "submitted_at": "2026-12-23T12:26:26.172806+00:00",
+      "origin_workers": [
+        "T0007"
+      ],
+      "sources": [
+        "S001"
+      ],
+      "decisions": [
+        {
+          "action": "reject",
+          "at": "2026-12-23T12:30:28.677658+00:00",
+          "human": false
+        }
+      ],
+      "grades": [
+        {
+          "task": "T0013",
+          "scientific": 2,
+          "technical": 2,
+          "score": 2,
+          "probability": 0.95,
+          "verdict": "support",
+          "human_calibration": false
+        },
+        {
+          "task": "T0015",
+          "scientific": 2,
+          "technical": 2,
+          "score": 2,
+          "probability": 0.95,
+          "verdict": "support",
+          "human_calibration": false
+        }
+      ],
+      "catalog_card": false
+    }
+  ],
+  "workers": [
+    {
+      "id": "T0001",
+      "role": "observer",
+      "status": "failed",
+      "lead": null,
+      "version": null,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:14:53.285503+00:00",
+      "requested_model": "gpt-6.3-astra",
+      "actual_model": null,
+      "requested_effort": "high",
+      "accepted": false,
+      "runtime_status": "failed",
+      "runtime_reason": "invalid_event_sequence",
+      "runtime_seconds": 41.325,
+      "settled_at": "2026-12-23T12:15:34.613548+00:00",
+      "worker_seconds": 41.328
+    },
+    {
+      "id": "T0002",
+      "role": "observer",
+      "status": "failed",
+      "lead": null,
+      "version": null,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:14:53.290779+00:00",
+      "requested_model": "gpt-6-luna",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": false,
+      "runtime_status": "failed",
+      "runtime_reason": "invalid_event_sequence",
+      "runtime_seconds": 41.489,
+      "settled_at": "2026-12-23T12:15:34.781527+00:00",
+      "worker_seconds": 41.491
+    },
+    {
+      "id": "T0003",
+      "role": "observer",
+      "status": "failed",
+      "lead": null,
+      "version": null,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:17:13.992546+00:00",
+      "requested_model": "gpt-6-luna",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": false,
+      "runtime_status": "failed",
+      "runtime_reason": "invalid_event_sequence",
+      "runtime_seconds": 44.915,
+      "settled_at": "2026-12-23T12:17:58.913771+00:00",
+      "worker_seconds": 44.921
+    },
+    {
+      "id": "T0004",
+      "role": "observer",
+      "status": "failed",
+      "lead": null,
+      "version": null,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:17:13.997317+00:00",
+      "requested_model": "gpt-6.3-astra",
+      "actual_model": null,
+      "requested_effort": "high",
+      "accepted": false,
+      "runtime_status": "failed",
+      "runtime_reason": "invalid_event_sequence",
+      "runtime_seconds": 44.911,
+      "settled_at": "2026-12-23T12:17:58.909877+00:00",
+      "worker_seconds": 44.913
+    },
+    {
+      "id": "T0005",
+      "role": "observer",
+      "status": "failed",
+      "lead": null,
+      "version": null,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:20:42.598044+00:00",
+      "requested_model": "gpt-6.3-astra",
+      "actual_model": null,
+      "requested_effort": "high",
+      "accepted": false,
+      "runtime_status": "failed",
+      "runtime_reason": "codex_error",
+      "runtime_seconds": 40.217,
+      "settled_at": "2026-12-23T12:21:22.816725+00:00",
+      "worker_seconds": 40.219
+    },
+    {
+      "id": "T0006",
+      "role": "observer",
+      "status": "complete",
+      "lead": null,
+      "version": null,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:20:42.603189+00:00",
+      "requested_model": "gpt-6-luna",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 55.813,
+      "settled_at": "2026-12-23T12:21:38.417714+00:00",
+      "worker_seconds": 55.815
+    },
+    {
+      "id": "T0007",
+      "role": "observer",
+      "status": "complete",
+      "lead": null,
+      "version": null,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:23:09.531791+00:00",
+      "requested_model": "gpt-6-astra",
+      "actual_model": null,
+      "requested_effort": "high",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 82.1,
+      "settled_at": "2026-12-23T12:24:31.633859+00:00",
+      "worker_seconds": 82.102
+    },
+    {
+      "id": "T0008",
+      "role": "red-team",
+      "status": "complete",
+      "lead": "HH-001",
+      "version": 1,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:23:09.539523+00:00",
+      "requested_model": "gpt-6.1-sol",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 59.685,
+      "settled_at": "2026-12-23T12:24:09.227650+00:00",
+      "worker_seconds": 59.688
+    },
+    {
+      "id": "T0009",
+      "role": "re-measurer",
+      "status": "complete",
+      "lead": "HH-001",
+      "version": 1,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:23:09.550261+00:00",
+      "requested_model": "gpt-6.1-sol",
+      "actual_model": null,
+      "requested_effort": "high",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 61.408,
+      "settled_at": "2026-12-23T12:24:10.961394+00:00",
+      "worker_seconds": 61.411
+    },
+    {
+      "id": "T0010",
+      "role": "librarian",
+      "status": "failed",
+      "lead": "HH-002",
+      "version": 1,
+      "sources": [
+        "S001",
+        "S002",
+        "S003"
+      ],
+      "started_at": "2026-12-23T12:26:34.782564+00:00",
+      "requested_model": "gpt-6.1-sol",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": false,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 56.398,
+      "settled_at": "2026-12-23T12:27:31.183281+00:00",
+      "worker_seconds": 56.401,
+      "runtime_citation_sources": [
+        "S001",
+        "S002"
+      ],
+      "runtime_novelty": "known"
+    },
+    {
+      "id": "T0011",
+      "role": "re-measurer",
+      "status": "complete",
+      "lead": "HH-002",
+      "version": 1,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:26:34.788424+00:00",
+      "requested_model": "gpt-6.1-sol",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 60.59,
+      "settled_at": "2026-12-23T12:27:35.382077+00:00",
+      "worker_seconds": 60.594
+    },
+    {
+      "id": "T0012",
+      "role": "peer-reviewer",
+      "status": "complete",
+      "lead": "HH-002",
+      "version": 1,
+      "sources": [
+        "S001",
+        "S002",
+        "S003"
+      ],
+      "started_at": "2026-12-23T12:26:34.794018+00:00",
+      "requested_model": "gpt-6.1-sol",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 57.304,
+      "settled_at": "2026-12-23T12:27:32.101764+00:00",
+      "worker_seconds": 57.308
+    },
+    {
+      "id": "T0013",
+      "role": "mock-grader",
+      "status": "complete",
+      "lead": "HH-002",
+      "version": 1,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:27:35.539307+00:00",
+      "requested_model": "gpt-6.1-sol",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 57.972,
+      "settled_at": "2026-12-23T12:28:33.514748+00:00",
+      "worker_seconds": 57.975
+    },
+    {
+      "id": "T0014",
+      "role": "coordinator",
+      "status": "complete",
+      "lead": null,
+      "version": null,
+      "sources": [
+        "S001",
+        "S002",
+        "S003"
+      ],
+      "started_at": "2026-12-23T12:27:35.545552+00:00",
+      "requested_model": "gpt-6.1-sol",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 71.306,
+      "settled_at": "2026-12-23T12:28:46.855501+00:00",
+      "worker_seconds": 71.31
+    },
+    {
+      "id": "T0015",
+      "role": "mock-grader",
+      "status": "complete",
+      "lead": "HH-002",
+      "version": 1,
+      "sources": [
+        "S001"
+      ],
+      "started_at": "2026-12-23T12:27:35.559077+00:00",
+      "requested_model": "gpt-6.1-sol",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 59.598,
+      "settled_at": "2026-12-23T12:28:35.159405+00:00",
+      "worker_seconds": 59.6
+    },
+    {
+      "id": "T0016",
+      "role": "librarian",
+      "status": "complete",
+      "lead": "HH-002",
+      "version": 1,
+      "sources": [
+        "S001",
+        "S002",
+        "S003"
+      ],
+      "started_at": "2026-12-23T12:29:08.959316+00:00",
+      "requested_model": "gpt-6.1-sol",
+      "actual_model": null,
+      "requested_effort": "medium",
+      "accepted": true,
+      "runtime_status": "complete",
+      "runtime_reason": "ok",
+      "runtime_seconds": 54.54,
+      "settled_at": "2026-12-23T12:30:03.503053+00:00",
+      "worker_seconds": 54.544,
+      "runtime_citation_sources": [
+        "S002",
+        "S001",
+        "S003"
+      ],
+      "runtime_novelty": "known"
+    }
+  ]
+}

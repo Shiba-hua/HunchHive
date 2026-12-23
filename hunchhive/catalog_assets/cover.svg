@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-400 -400 800 800">
+  <defs>
+    <linearGradient id="ember" x2=".7" y2="1">
+      <stop stop-color="#48151b"/><stop offset=".27" stop-color="#ab2816"/>
+      <stop offset=".64" stop-color="#f88130"/><stop offset=".92" stop-color="#cc3c19"/><stop offset="1" stop-color="#722117"/>
+    </linearGradient>
+    <linearGradient id="wing" x2="1" y2=".2">
+      <stop stop-color="#264449"/><stop offset=".45" stop-color="#80b7c0"/>
+      <stop offset=".7" stop-color="#e3d9a8"/><stop offset="1" stop-color="#a3391d"/>
+    </linearGradient>
+    <radialGradient id="eye">
+      <stop stop-color="#1c1a22"/><stop offset=".33" stop-color="#23181d"/>
+      <stop offset=".36" stop-color="#8e2817"/><stop offset=".58" stop-color="#e7832f"/>
+      <stop offset=".78" stop-color="#b62e17"/><stop offset="1" stop-color="#551718"/>
+    </radialGradient>
+    <filter id="paper">
+      <feTurbulence type="fractalNoise" baseFrequency=".52" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <g id="vein" stroke="#401e1b" stroke-width="1.1">
+      <path fill="url(#ember)" d="M0 0L-72-125 0-166 72-125Z"/>
+      <path fill="url(#wing)" d="M0-14Q-75-68-68-124L0-166 68-124Q75-68 0-14Z"/>
+      <path fill="url(#ember)" d="M0-20C-3-49-68-69-29-135L0-166 29-135C68-69 3-49 0-20Z"/>
+      <path fill="#51201e" d="M0-18Q-81-68 0-117Q81-68 0-18Z"/>
+      <path fill="#efa349" d="M0-114Q-66-69 0-28Q66-69 0-114Z"/>
+      <ellipse cy="-75" rx="22" ry="35" fill="url(#eye)"/>
+      <g id="fibers" fill="none" stroke-width=".85">
+        <path d="M0-166Q-65-142-54-86M-17-148L-63-130M-41-102L-67-109M-35-93L-62-100M-33-84L-59-90M-24-130L-38-123M-16-121L-40-111M-10-48L-29-65M-8-54L-29-73M-33-77L-59-81M-6-63L-20-83M-9-100L-19-93"/>
+        <path stroke="#fecc75" d="M-6-109Q-44-66-4-38M-10-108Q-48-66-6-35M-12-111Q-54-68-7-33"/>
+        <path stroke="#efdfb8" d="M-43-77Q-79-109-55-130L-15-154M-39-70Q-67-104-52-127L-17-151"/>
+        <g fill="#2e2124"><circle cx="-43" cy="-114" r="4"/><circle cx="-32" cy="-126" r="2.5"/><circle cx="-51" cy="-98" r="2"/><circle cx="-19" cy="-119" r="4"/></g>
+      </g>
+      <use xlink:href="#fibers" transform="scale(-1 1)"/>
+      <path fill="#411c26" d="M0-150 11-138 0-117-11-138Z"/>
+      <path fill="#f09739" d="M0-145 6-138 0-126-6-138Z"/>
+      <circle cy="-75" r="4.3" fill="#8fbabf"/>
+    </g>
+    <g id="cell">
+      <use xlink:href="#vein"/><use xlink:href="#vein" transform="rotate(60)"/>
+      <use xlink:href="#vein" transform="rotate(120)"/><use xlink:href="#vein" transform="rotate(180)"/>
+      <use xlink:href="#vein" transform="rotate(240)"/><use xlink:href="#vein" transform="rotate(300)"/>
+      <path fill="url(#eye)" stroke="#301820" stroke-width="2" d="M0-40 35-20 35 20 0 40-35 20-35-20Z"/>
+      <path fill="url(#wing)" stroke="#301820" d="M0-18 16-9 16 9 0 18-16 9-16-9Z"/>
+      <circle r="7" fill="#362225"/>
+    </g>
+    <pattern id="hive" width="288" height="498" patternUnits="userSpaceOnUse">
+      <rect width="288" height="498" fill="#5d2221"/>
+      <use xlink:href="#cell"/><use xlink:href="#cell" x="288"/>
+      <use xlink:href="#cell" x="144" y="249"/>
+      <use xlink:href="#cell" y="498"/><use xlink:href="#cell" x="288" y="498"/>
+    </pattern>
+  </defs>
+  <rect x="-400" y="-400" width="800" height="800" fill="url(#hive)"/>
+  <rect x="-400" y="-400" width="800" height="800" opacity=".22" filter="url(#paper)"/>
+</svg>

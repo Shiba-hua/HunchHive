@@ -1,0 +1,13 @@
+/* Delimiters are opt-in. Paragraphs, evidence, notes and captions share the same math. */
+.hh-math { text-indent:0; letter-spacing:normal; font-weight:400; direction:ltr; unicode-bidi:isolate; }
+.hh-math .katex { font-size:1.07em; }
+.hh-math.hh-inline { text-indent:0; }
+.hh-math.hh-block { display:block; overflow-x:auto; overflow-y:hidden; max-width:100%; margin:1.12em auto; padding:.15em 0; text-align:center; }
+.hh-math.hh-block .katex-display { display:block; margin:0; text-align:center; min-width:min-content; }
+.hh-math.hh-block .katex-display>.katex { text-align:center; font-size:1.13em; }
+.hh-math.hh-error { text-decoration:underline wavy #ac3425; overflow-wrap:anywhere; }
+.hh-math .katex .base { text-indent:0; }
+@media (max-width:600px) {
+  .hh-math.hh-block .katex-display>.katex { font-size:1.03em; }
+  .hh-math.hh-inline .katex { font-size:1.02em; }
+}

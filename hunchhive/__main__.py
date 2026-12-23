@@ -1,0 +1,221 @@
+"""The operator interface. All write operations are local and explicit."""
+from __future__ import annotations
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+import tempfile
+
+from . import __version__, controls, dispatch, external, presentation, roles
+from .catalog import render_catalog, validate_card
+from .engine import Hive, projects
+from .resources import assess
+from .store import dumps, require, schema
+
+
+def _pairs(pairs):
+    result = {}
+    for key, val in pairs:
+        require(key not in result, f"重复的 JSON 字段 {key}")
+        result[key] = val
+    return result
+
+
+def read(path):
+    text = sys.stdin.read() if str(path) == "-" else Path(path).read_text(encoding="utf-8")
+    data = json.loads(text, object_pairs_hook=_pairs)
+    dumps(data).encode()
+    return data
+
+
+def _plot_version():
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        return version("matplotlib")
+    except PackageNotFoundError:
+        return None
+
+
+def doctor():
+    from . import runtime, workbench
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        db = Hive(root/"work", create=True)
+        db.verify()
+        require(render_catalog([], root/"catalog").exists(), "目录导出异常")
+        require(workbench.export_board(presentation.snapshot(db), root/"board").exists(), "工作台导出异常")
+    return {"version": __version__, "local": "ok", "python": sys.version.split()[0],
+            "sqlite": sqlite3.sqlite_version, "codex_on_path": bool(shutil.which("codex")),
+            "login": "not_checked", "model_access": "not_checked", "external": "opt-in",
+            "matplotlib": _plot_version()}
+
+
+def parser():
+    app = argparse.ArgumentParser(prog="hh", description="在 Codex 中组织调查，追查线索，编排猜想。")
+    app.add_argument("--version", action="version", version=__version__)
+    app.add_argument("--home", type=Path, default=Path(".hunchhive"), help="本地工作区")
+    commands = app.add_subparsers(dest="action", required=True)
+    def cmd(name, about, args=""):
+        p = commands.add_parser(name, help=about, description=about)
+        for key in args.split():
+            p.add_argument(key, type=int if key == "version" else str)
+        return p
+    cmd("doctor", "离线自检，不发送请求")
+    cmd("init", "初始化或打开本地工作区")
+    cmd("list", "委托与未完成工作")
+    cmd("verify", "校验事件链与材料快照")
+    cmd("new", "按委托和两项预算开始研究", "spec")
+    cmd("assess", "按未来验证预算检查替代方案，输入 JSON", "spec")
+    cmd("roles", "列出各独立上下文的任务说明")
+    cmd("check-card", "检查文章结构和引用编号", "file")
+    render = cmd("render-history", "离线编排历史研究，禁止混入真实成果", "dest")
+    render.add_argument("files", nargs="+")
+    render.add_argument("--originals", type=Path, help="仅供本地阅读的论文图目录")
+    view = cmd("show", "按编号恢复任务、材料、讨论或线索", "project")
+    view.add_argument("key", nargs="?")
+    view.add_argument("--history", action="store_true")
+    view.add_argument("--packet", action="store_true", help="同时显示实际发送的材料")
+    src = cmd("source", "登记材料及当前版本", "project spec file")
+    src.add_argument("--view", type=Path)
+    src.add_argument("--masked", action="store_true", help="确认观察材料已去掉身份与结论")
+    cmd("invalidate", "隔离失效材料，传播到引用它的结论", "project source status reason")
+    cmd("share", "带出处共享一项公开材料", "project target source")
+    job = cmd("run", "预览独立派工，明确指定 --execute 才调用 Codex", "project spec")
+    job.add_argument("--execute", action="store_true")
+    cmd("propose", "登记线索和依据", "project spec")
+    cmd("revise", "保留旧版并交新版本重新核查", "project lead version spec reason")
+    for name in ("merge", "unmerge"):
+        cmd(name, "归并或还原重复线索，保留两条记录", "project main other reason")
+    note = cmd("post", "发布讨论或追问", "project body")
+    for opt in ("lead", "task", "reply"):
+        note.add_argument("--" + opt)
+    note.add_argument("--sources", nargs="+")
+    note.add_argument("--human", action="store_true", help="研究者原话")
+    vote = cmd("decide", "提名、采纳、搁置、否决、重开或确认发现", "project lead version decision reason")
+    vote.add_argument("--human", action="store_true", help="记录已获得的研究者明确决定")
+    cmd("pause", "停止派工，要求执行进程退出", "project")
+    cmd("recover", "检查中断的本机任务，不重新调用", "project")
+    cmd("resume", "核实无在途任务后继续工作", "project")
+    cmd("close", "结束本次调查，保留所有档案", "project")
+    cmd("reserve", "为研究者管理的实验预留额度，不启动作业", "project spec")
+    cmd("release", "按已核实的释放记录结算", "project job hours receipt")
+    cmd("external-preview", "仅预览获准脱敏的三字段数据", "provider spec")
+    opt = cmd("external-review", "按具体批准的材料送审，或导入人工取得的答复",
+              "project lead version provider file")
+    mode = opt.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--approval-digest")
+    mode.add_argument("--import-answer", action="store_true")
+    opt.add_argument("--actual-model")
+    export = cmd("export", "导出指定项目到新目录", "project dest")
+    export.add_argument("--originals", type=Path, help="历史研究的本地论文图目录")
+    export.add_argument("--history", nargs="+", metavar="FILE", help="把已核实的历史研究另列为回归测试")
+    export.add_argument("--mode", choices=["catalog", "notes", "workbench"], default="catalog")
+    board = cmd("board", "在本机开启只读工作台")
+    board.add_argument("--port", type=int, default=0)
+    return app
+
+
+def execute(a):
+    c = a.action
+    if c == "doctor":
+        return doctor()
+    if c == "roles":
+        return roles.RULES
+    if c == "assess":
+        spec = read(a.spec)
+        schema(spec, "limits options")
+        return assess(spec["limits"], spec["options"])
+    if c == "external-preview":
+        return external.prepare(a.provider, read(a.spec))
+    if c == "check-card":
+        validate_card(read(a.file))
+        return {"status": "valid"}
+    if c == "render-history":
+        cards = [read(x) for x in a.files]
+        require(all(x["status"] == "historical" for x in cards), "仅可输入历史研究重构")
+        return {"index": str(render_catalog(cards, Path(a.dest), title="HunchHive", originals=a.originals))}
+    store = Hive(a.home, create=c == "init")
+    if c in {"init", "verify"}:
+        return store.verify()
+    if c == "list":
+        with store.transaction(False) as db:
+            return [presentation.brief(p) for p in projects(db)]
+    if c == "board":
+        from .workbench import serve_board
+        require(0 <= a.port <= 65535, "端口不合法")
+        return serve_board(lambda: presentation.snapshot(store), port=a.port)
+    if c == "new":
+        spec = read(a.spec)
+        schema(spec, "question budget validation")
+        return store.new(**spec)
+    pid = a.project
+    if c == "show":
+        return presentation.inspect(store, pid, a.key, history=a.history, packet=a.packet)
+    if c == "source":
+        return store.source(pid, read(a.spec), Path(a.file).read_bytes(),
+                            view=a.view.read_bytes() if a.view else None, masked=a.masked)
+    if c == "invalidate":
+        return store.invalidate(pid, a.source, a.status, a.reason)
+    if c == "share":
+        return store.share(pid, a.target, a.source)
+    if c == "run":
+        spec = read(a.spec)
+        if not a.execute:
+            return [dispatch.preview(store, pid, j) for j in spec] if isinstance(spec, list) else dispatch.preview(store, pid, spec)
+        return dispatch.batch(store, pid, spec) if isinstance(spec, list) else dispatch.run(store, pid, spec)
+    if c == "propose":
+        return store.propose(pid, read(a.spec))
+    if c == "revise":
+        return store.propose(pid, read(a.spec), lid=a.lead, version=a.version, reason=a.reason)
+    if c in {"merge", "unmerge"}:
+        return store.merge(pid, a.main, a.other, a.reason, undo=c == "unmerge")
+    if c == "post":
+        return store.post(pid, a.body, lid=a.lead, task=a.task, sources=a.sources, reply=a.reply, human=a.human)
+    if c == "decide":
+        return store.decide(pid, a.lead, a.version, a.decision, a.reason, human=a.human)
+    if c in {"pause", "close"}:
+        return store.pause(pid, finish=c == "close")
+    if c == "recover":
+        return dispatch.recover(store, pid)
+    if c == "resume":
+        return store.resume(pid)
+    if c == "reserve":
+        return controls.reserve(store, pid, read(a.spec))
+    if c == "release":
+        return controls.release(store, pid, a.job, float(a.hours), a.receipt)
+    if c == "external-review":
+        if a.import_answer:
+            result = external.import_review(a.provider, Path(a.file).read_text(), actual_model=a.actual_model)
+            return controls.external_review(store, pid, a.lead, a.version, result)
+        return controls.send(store, pid, a.lead, a.version, a.provider, read(a.file), a.approval_digest)
+    if c == "export":
+        history = [read(file) for file in (a.history or [])]
+        return {"path": str(presentation.export(store, pid, Path(a.dest), a.mode, history=history, originals=a.originals))}
+    raise ValueError("未知命令")
+
+
+def main():
+    app = parser()
+    a = app.parse_args()
+    try:
+        result = execute(a)
+        if result is not None:
+            print(dumps(result))
+        if a.action in ("run", "external-review"):
+            replies = result if isinstance(result, list) else [result]
+            if any(r.get("status", "complete") != "complete" for r in replies):
+                return 1
+    except (ValueError, OSError, TypeError, KeyError, sqlite3.Error, OverflowError, RecursionError) as e:
+        print(dumps({"error": str(e)}), file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

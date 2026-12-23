@@ -1,0 +1,153 @@
+"""Read projections. Neither the HTTP board nor an offline snapshot can mutate a project."""
+from __future__ import annotations
+
+from pathlib import Path
+from datetime import datetime, timezone
+import json
+import statistics
+
+from .catalog import render_catalog
+from .engine import PRESENTABLE, _ids, _use, active, blockers, field, projects, usage
+from .store import dumps, now, require
+
+
+def _review(r):
+    a = r["answer"]
+    grade = ""
+    if "scientific" in a:
+        grade = (f"科学 {a['scientific']} · 工具 {a['technical']} · "
+                 f"取高 {max(a['scientific'], a['technical'])} · 成立概率估计 {a['probability']:.0%}。")
+    if "novelty" in a:
+        grade += f"文献分类 {a['novelty']}。"
+    return {"role": r["role"], "task": r["task"], "verdict": a["verdict"],
+            "summary": f"{r['task']} · {grade}{a['summary']}"}
+
+
+def _sort(lead):
+    # Sorting only determines order of inspection. Never hide low or unrated observations.
+    grades = lead["grades"]
+    return (-(statistics.mean(g["score"] for g in grades) if grades else 0), lead["id"])
+
+
+def _article(lead):
+    if lead["card"] and lead["status"] != "invalid":
+        return dict(lead["card"], status=lead["status"] if lead["status"] in PRESENTABLE else "candidate")
+    return None
+
+
+def _lead(lead):
+    item = {k: lead[k] for k in ("id", "title", "claim", "status", "version", "evidence")}
+    notes = [lead["test"], lead["rationale"], *lead["resources"]["reasons"]]
+    notes.extend(filter(None, (lead.get("reason"),)))
+    if lead.get("merged_into"):
+        notes.insert(0, "已合并至 " + lead["merged_into"])
+    item.update(merged_into=lead.get("merged_into"), card=_article(lead), reviews=[_review(r) for r in lead["reviews"]],
+                decisions=lead["decisions"], grades=lead["grades"],
+                history=[{k: h[k] for k in ("version", "status", "title", "reason")} for h in lead["history"]],
+                resources="\n".join(filter(None, notes)))
+    for opinion in lead["external"]:
+        item["reviews"].append({"role": opinion["provider"],
+                                "summary": opinion.get("text") or opinion["status"]})
+    return item
+
+
+def snapshot(store):
+    with store.transaction(False) as db:
+        states = projects(db)
+    out = []
+    for p in states:
+        tasks = [{k: t[k] for k in ("id", "role", "status", "lead", "summary", "updated_at", "valid", "version", "sources")}
+                 | {"model": t.get("actual_model") or (t["model"] + "（请求）"),
+                    "observations": t.get("answer", {}).get("observations", []) if t["valid"] else []}
+                 for t in p["tasks"].values()]
+        sources = [{k: s[k] for k in ("id", "name", "uri", "status", "version", "raw")}
+                   for s in p["sources"].values()]
+        msgs = [dict(m, body=m["body"] if m["valid"] else "本条引用的材料已失效，保留记录供复查。")
+                for m in p["messages"]]
+        out.append({"id": p["id"], "question": p["question"], "status": p["status"],
+                    "budget": p["budget"], "validation": p["validation"], "usage": usage(p), "tasks": tasks, "messages": msgs,
+                    "sources": sources, "events": p["events"], "allocations": p.get("allocations", []),
+                    "leads": [_lead(v) for v in sorted(p["leads"].values(), key=_sort)]})
+    return {"updated_at": now(), "projects": out}
+
+
+def brief(p):
+    return {"id": p["id"], "question": p["question"], "status": p["status"], "budget": p["budget"],
+            "validation": p["validation"], "usage": usage(p), "last_event": p["events"][-1],
+            "sources": {s: v["status"] for s, v in p["sources"].items()},
+            "pending": [t["id"] for t in active(p)],
+            "allocations": p.get("allocations", []),
+            "tasks": {t["id"]: [t["role"], t["status"]] for t in p["tasks"].values()},
+            "leads": [{"id": l["id"], "version": l["version"], "title": l["title"], "status": l["status"],
+                       "grade": [g["score"] for g in l["grades"]], "merged_into": l.get("merged_into"),
+                       "issues": blockers(l)} for l in sorted(p["leads"].values(), key=_sort)],
+            "recent_messages": [m for m in p["messages"] if m["valid"]][-5:]}
+
+
+def inspect(store, pid, key, *, history=False, packet=False):
+    p = store.get(pid)
+    if not key:
+        return brief(p)
+    if key in p["tasks"]:
+        t = dict(p["tasks"][key])
+        t.pop("owner", None)
+        if packet:
+            t["sent"] = store.load(t["prompt"]).decode()
+        return t
+    if key in p["sources"]:
+        return p["sources"][key]
+    if key in p["leads"]:
+        lead = dict(p["leads"][key])
+        if not history:
+            lead.pop("history")
+        lead["issues"] = blockers(lead)
+        return lead
+    return field({m["id"]: m for m in p["messages"]}, key, "对象")
+
+
+def publishable(store, p):
+    cards = []
+    for l in p["leads"].values():
+        if l["status"] not in PRESENTABLE or l.get("merged_into"):
+            continue
+        require(not blockers(l), "线索需要重新核查")
+        require(not any(t["lead"] == l["id"] for t in active(p)), "仍有未结束的复核")
+        for sid in _ids(l):
+            s = _use(p, sid)
+            store.load(s["raw"])
+            store.load(s["view"])
+        cards.append(_article(l))
+    return cards
+
+
+def export(store, pid, path, mode, *, history=(), originals=None):
+    require(not history or mode == "catalog", "只能向目录加入历史条目")
+    require(all(c.get("status") == "historical" for c in history), "历史区仅接受标明历史重构的材料")
+    path = Path(path)
+    require(not path.exists() and not path.is_symlink(), "请指定全新的导出目录")
+    path.mkdir(mode=0o700, parents=True, exist_ok=False)
+    if mode == "workbench":
+        from .workbench import export_board
+        view = snapshot(store)
+        view["projects"] = [p for p in view["projects"] if p["id"] == pid]
+        require(view["projects"], "未登记的项目")
+        return export_board(view, path)
+    p = store.get(pid)
+    if mode == "catalog":
+        return render_catalog(publishable(store, p) + list(history), path, title="HunchHive", timestamp=p["updated_at"], originals=originals)
+    require(mode == "notes", "未知导出格式")
+    # This is a personal archive, never bundled with public releases.
+    for task in p["tasks"].values():
+        for key in ("owner", "pid", "manager"):
+            task.pop(key, None)
+    (path / "record.json").write_text(json.dumps(p, ensure_ascii=False, indent=2), encoding="utf-8")
+    notes = ["# " + p["id"], "", p["question"], "", f"记录截至 {p['updated_at']}", "", "## 线索"]
+    for l in p["leads"].values():
+        notes.extend(["", f"### {l['id']} · {l['title']} · v{l['version']} · {l['status']}", "", l["claim"], ""])
+        notes.extend(f"- {e['source']} · {e['locator']} · {e['text']}" for e in l["evidence"])
+        notes.extend(["", "待检验内容", "", l["test"], "", *l["resources"]["reasons"], ""])
+    notes.extend(["", "## 讨论", ""])
+    notes.extend(f"- {m['at']} · {m['author']} · {m['body']}" for m in p["messages"] if m["valid"])
+    target = path / "notes.md"
+    target.write_text("\n".join(notes) + "\n", encoding="utf-8")
+    return target

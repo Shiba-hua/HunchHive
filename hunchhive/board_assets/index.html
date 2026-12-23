@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="@@POLICY@@">
+  <meta name="color-scheme" content="light">
+  <title>HunchHive · 研究工作台</title>
+  <style>@@STYLE@@</style>
+</head>
+<body data-mode="@@MODE@@">
+  <a class="skip" href="#board-main">跳到研究内容</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="#">
+        <span class="monogram" aria-hidden="true">H<span>H</span></span>
+        <span class="brand-type"><strong>HunchHive</strong><span>研究工作台</span></span>
+      </a>
+      <div class="sync" id="sync">
+        <span class="sync-state" id="sync-state" role="status"></span>
+        <span class="sync-date" id="sync-date"></span>
+      </div>
+    </div>
+  </header>
+  <div class="board">
+    <aside class="sidebar">
+      <nav aria-label="研究项目" id="projects"></nav>
+      <div class="sidebar-note">
+        <strong>在 Codex 中继续</strong>
+        <p>在当前研究会话中提供项目或线索编号，即可追问、采纳、搁置或否决。</p>
+      </div>
+    </aside>
+    <main id="board-main" tabindex="-1"></main>
+  </div>
+  <noscript><p class="noscript">启用 JavaScript 后可浏览研究记录。</p></noscript>
+  <script type="application/json" id="snapshot">@@SNAPSHOT@@</script>
+  <script>@@SCRIPT@@</script>
+</body>
+</html>

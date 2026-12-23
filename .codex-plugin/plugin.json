@@ -1,0 +1,14 @@
+{
+  "name": "hunchhive",
+  "version": "0.1.0",
+  "description": "Investigate AI research questions and organize evidence for conjectures in a local workspace.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "HunchHive",
+    "shortDescription": "Investigate AI research ideas",
+    "longDescription": "Use Codex to investigate AI research ideas, track evidence, and review candidate conjectures in a local workspace.",
+    "developerName": "HunchHive",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"]
+  }
+}

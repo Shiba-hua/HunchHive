@@ -1,0 +1,1749 @@
+[
+  {
+    "id": "R001",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R002",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Full fine-tuning",
+        "gpus": 4,
+        "gpu_hours": 24,
+        "hours": 10,
+        "assets": [
+          "support-log-read-permission",
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R003",
+    "limits": {
+      "gpus": 3,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Full fine-tuning",
+        "gpus": 4,
+        "gpu_hours": 24,
+        "hours": 10,
+        "assets": [
+          "support-log-read-permission",
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R004",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 23.75,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Full fine-tuning",
+        "gpus": 4,
+        "gpu_hours": 24,
+        "hours": 10,
+        "assets": [
+          "support-log-read-permission",
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R005",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 9.75,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Full fine-tuning",
+        "gpus": 4,
+        "gpu_hours": 24,
+        "hours": 10,
+        "assets": [
+          "support-log-read-permission",
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R006",
+    "limits": {
+      "gpus": 3,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R007",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 5,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R008",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Full fine-tuning",
+        "gpus": 4,
+        "gpu_hours": 24.25,
+        "hours": 10,
+        "assets": [
+          "support-log-read-permission",
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R009",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 10.25,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R010",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 10,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R011",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 4,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R012",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Full fine-tuning",
+        "gpus": 4,
+        "gpu_hours": 24,
+        "hours": 6,
+        "assets": [
+          "support-log-read-permission",
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R013",
+    "limits": {
+      "gpus": 2,
+      "gpu_hours": 1.5,
+      "hours": 0.75,
+      "assets": [
+        "base-4b-weights"
+      ]
+    },
+    "options": [
+      {
+        "name": "Batched calibration",
+        "gpus": 2,
+        "gpu_hours": 1.5,
+        "hours": 0.75,
+        "assets": [
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R014",
+    "limits": {
+      "gpus": 2,
+      "gpu_hours": 1.49,
+      "hours": 0.75,
+      "assets": [
+        "base-4b-weights"
+      ]
+    },
+    "options": [
+      {
+        "name": "Batched calibration",
+        "gpus": 2,
+        "gpu_hours": 1.5,
+        "hours": 0.75,
+        "assets": [
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R015",
+    "limits": {
+      "gpus": 2,
+      "gpu_hours": 1.5,
+      "hours": 0.75,
+      "assets": [
+        "base-4b-weights"
+      ]
+    },
+    "options": [
+      {
+        "name": "Batched calibration",
+        "gpus": 2,
+        "gpu_hours": 1.5,
+        "hours": 0.76,
+        "assets": [
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R016",
+    "limits": {
+      "gpus": 2,
+      "gpu_hours": 1.5,
+      "hours": 0.75,
+      "assets": [
+        "base-4b-weights"
+      ]
+    },
+    "options": [
+      {
+        "name": "Batched calibration",
+        "gpus": 2,
+        "gpu_hours": 1.49,
+        "hours": 0.75,
+        "assets": [
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R017",
+    "limits": {
+      "gpus": 0,
+      "gpu_hours": 0,
+      "hours": 3,
+      "assets": [
+        "adjudicated-labels"
+      ]
+    },
+    "options": [
+      {
+        "name": "Paired bootstrap on saved scores",
+        "gpus": 0,
+        "gpu_hours": 0,
+        "hours": 3,
+        "assets": [
+          "adjudicated-labels"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R018",
+    "limits": {
+      "gpus": 0,
+      "gpu_hours": 0,
+      "hours": 2.99,
+      "assets": [
+        "adjudicated-labels"
+      ]
+    },
+    "options": [
+      {
+        "name": "Paired bootstrap on saved scores",
+        "gpus": 0,
+        "gpu_hours": 0,
+        "hours": 3,
+        "assets": [
+          "adjudicated-labels"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R019",
+    "limits": {
+      "gpus": 0,
+      "gpu_hours": 0,
+      "hours": 3,
+      "assets": [
+        "adjudicated-labels"
+      ]
+    },
+    "options": [
+      {
+        "name": "Recompute scores",
+        "gpus": 1,
+        "gpu_hours": 0.5,
+        "hours": 2,
+        "assets": [
+          "adjudicated-labels"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R020",
+    "limits": {
+      "gpus": 0,
+      "gpu_hours": 0,
+      "hours": 3,
+      "assets": []
+    },
+    "options": [
+      {
+        "name": "Analytic power calculation",
+        "gpus": 0,
+        "gpu_hours": 0,
+        "hours": 0.5,
+        "assets": [],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R021",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R022",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R023",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Aggregate score check",
+        "gpus": 0,
+        "gpu_hours": 0,
+        "hours": 0.25,
+        "assets": [
+          "public-eval-split"
+        ],
+        "sufficient": false
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R024",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-files"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R025",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-files",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R026",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": []
+    },
+    "options": [
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R027",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10
+    },
+    "options": [
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R028",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R029",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R030",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Aggregate score check",
+        "gpus": 0,
+        "gpu_hours": 0,
+        "hours": 0.25,
+        "assets": [
+          "public-eval-split"
+        ],
+        "sufficient": false
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R031",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R032",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Parallel decoding",
+        "gpus": 8,
+        "gpu_hours": 16,
+        "hours": 3,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Serial decoding",
+        "gpus": 1,
+        "gpu_hours": 11,
+        "hours": 12,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Repeated decoding",
+        "gpus": 4,
+        "gpu_hours": 30,
+        "hours": 9,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R033",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Parallel decoding",
+        "gpus": 8,
+        "gpu_hours": 16,
+        "hours": 3,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Serial decoding",
+        "gpus": 1,
+        "gpu_hours": 11,
+        "hours": 12,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Repeated decoding",
+        "gpus": 4,
+        "gpu_hours": 30,
+        "hours": 9,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Cached decoding",
+        "gpus": 3,
+        "gpu_hours": 21,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R034",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Cached decoding",
+        "gpus": 3,
+        "gpu_hours": 21,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Parallel decoding",
+        "gpus": 8,
+        "gpu_hours": 16,
+        "hours": 3,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Repeated decoding",
+        "gpus": 4,
+        "gpu_hours": 30,
+        "hours": 9,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Serial decoding",
+        "gpus": 1,
+        "gpu_hours": 11,
+        "hours": 12,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R035",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Cached decoding",
+        "gpus": 3,
+        "gpu_hours": 21,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R036",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Parallel decoding",
+        "gpus": 8,
+        "gpu_hours": 16,
+        "hours": 3,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Serial decoding",
+        "gpus": 1,
+        "gpu_hours": 11,
+        "hours": 12,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Repeated decoding",
+        "gpus": 4,
+        "gpu_hours": 30,
+        "hours": 9,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Cached decoding",
+        "gpus": 3,
+        "gpu_hours": 21,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": false
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R037",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Aggregate score check",
+        "gpus": 0,
+        "gpu_hours": 0,
+        "hours": 0.25,
+        "assets": [
+          "public-eval-split"
+        ],
+        "sufficient": false
+      },
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ],
+        "sufficient": false
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R038",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R039",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R040",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R041",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ]
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R042",
+    "limits": {
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R043",
+    "limits": {
+      "gpus": 4,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R044",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split",
+        "support-log-read-permission"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R045",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": null,
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R046",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ],
+        "sufficient": null
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R047",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ]
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R048",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Parallel decoding",
+        "gpus": 8,
+        "hours": 3,
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R049",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Repeated decoding",
+        "gpus": 4,
+        "gpu_hours": 30,
+        "hours": 9,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R050",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Format smoke check",
+        "sufficient": false
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R051",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Format smoke check",
+        "sufficient": false
+      },
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R052",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Parallel decoding",
+        "gpus": 8,
+        "gpu_hours": 16,
+        "hours": 3,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Cached decoding",
+        "gpus": 3,
+        "gpu_hours": 21,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Aggregate score check",
+        "gpus": 0,
+        "gpu_hours": 0,
+        "hours": 0.25,
+        "assets": [
+          "public-eval-split"
+        ],
+        "sufficient": false
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R053",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Parallel decoding",
+        "gpus": 8,
+        "gpu_hours": 16,
+        "hours": 3,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Cached decoding",
+        "gpus": 3,
+        "gpu_hours": 21,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R054",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "hours": 9,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ]
+      },
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Serial decoding",
+        "gpus": 1,
+        "gpu_hours": 11,
+        "hours": 12,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R055",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Public evaluation replay",
+        "gpus": 1,
+        "gpu_hours": 6,
+        "assets": [
+          "public-eval-split",
+          "base-4b-weights"
+        ],
+        "sufficient": false
+      },
+      {
+        "name": "Adapter fine-tuning",
+        "gpus": 2,
+        "gpu_hours": 12,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split",
+          "support-log-read-permission"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Serial decoding",
+        "gpus": 1,
+        "gpu_hours": 11,
+        "hours": 12,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  },
+  {
+    "id": "R056",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": null,
+      "hours": 10,
+      "assets": [
+        "base-4b-weights",
+        "public-eval-split"
+      ]
+    },
+    "options": [
+      {
+        "name": "Cached decoding",
+        "gpus": 3,
+        "gpu_hours": 21,
+        "hours": 8,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "unknown"
+  },
+  {
+    "id": "R057",
+    "limits": {
+      "gpus": 0,
+      "gpu_hours": 0,
+      "hours": 3
+    },
+    "options": [
+      {
+        "name": "Closed-form variance estimate",
+        "gpus": 0,
+        "gpu_hours": 0,
+        "hours": 1,
+        "assets": [],
+        "sufficient": true
+      }
+    ],
+    "expected": "feasible"
+  },
+  {
+    "id": "R058",
+    "limits": {
+      "gpus": 4,
+      "gpu_hours": 24,
+      "hours": 10
+    },
+    "options": [
+      {
+        "name": "Parallel decoding",
+        "gpus": 8,
+        "gpu_hours": 16,
+        "hours": 3,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Serial decoding",
+        "gpus": 1,
+        "gpu_hours": 11,
+        "hours": 12,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      },
+      {
+        "name": "Repeated decoding",
+        "gpus": 4,
+        "gpu_hours": 30,
+        "hours": 9,
+        "assets": [
+          "base-4b-weights",
+          "public-eval-split"
+        ],
+        "sufficient": true
+      }
+    ],
+    "expected": "infeasible"
+  }
+]
