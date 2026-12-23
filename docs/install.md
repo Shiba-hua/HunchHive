@@ -61,7 +61,7 @@ codex plugin marketplace add "$prefix/hunchhive-marketplace"
 
 ## 统计图与可选的原图核查
 
-`hh doctor` 的 `matplotlib` 字段显示当前 Python 环境中的版本。缺少绘图库时，未用到统计图的委托仍可运行。生成含统计图的目录前，选用已有的 Matplotlib 3.8 或更新的 3.x 环境。也可在独立环境中安装。
+`hh doctor` 的 `matplotlib` 字段只列出当前环境中发现的版本。`local: ok` 说明核心账本自检成功，绘图库仍可能与 NumPy 不兼容。请实际运行下面的 `render-history` 并打开 `reading/index.html`，检查三篇文章和统计图能否显示。缺少绘图库时，未用到统计图的委托仍可运行。生成含统计图的目录前，选用已有的 Matplotlib 3.8 或更新的 3.x 环境。也可在独立环境中安装。
 
 ```sh
 python3 -m venv .venv

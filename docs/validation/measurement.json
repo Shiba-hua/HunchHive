@@ -1,0 +1,80 @@
+{
+  "type": "directed_measurement_check",
+  "plan": "f6db0b36489ed35867d7d4368e50b5196c9439f58155bc8a99ed09e9b2df5457",
+  "journal": {
+    "events": 13,
+    "head": "d057ae4dabedd0a1306316f2b39b2e2b263381c2375038c9e59e737d78faac4e",
+    "integrity": "ok"
+  },
+  "usage": {
+    "calls": 2,
+    "active": 0,
+    "minutes": 1.6219,
+    "gpu_hours": 0,
+    "measured_tokens": {
+      "cache_write_input_tokens": 0,
+      "cached_input_tokens": 0,
+      "input_tokens": 29904,
+      "output_tokens": 935,
+      "reasoning_output_tokens": 548
+    }
+  },
+  "source": "a8c959958e1dc9701cb28df8e2d7e8ab3df2879e9cb1a8ca12bc9fb07a97339d",
+  "view": "d14c9e42872a36c58c7fb3912967683f59149effc41ffd40fc689cf5f9211d34",
+  "same_prompt": "ae89d3adc39285cbd3abfb3ca71467267653cf740a4ed94be7f1de546fcb0d25",
+  "distinct_contexts": true,
+  "checks": [
+    {
+      "task": "T0001",
+      "requested": "gpt-6.1-sol",
+      "reported": null,
+      "started": "2026-12-23T13:37:24.810448+00:00",
+      "ended": "2026-12-23T13:38:32.099687+00:00",
+      "status": "complete",
+      "model_identity": "unverified",
+      "outcome": [
+        {
+          "denominator": 48,
+          "expected": 17,
+          "index": 0,
+          "metric": "三列预测相同的行数",
+          "observed": 23,
+          "observed_denominator": 48,
+          "scope": "R001 到 R048 的全部记录",
+          "source": "S001",
+          "status": "conflict",
+          "tolerance": 0,
+          "unit": "行"
+        }
+      ],
+      "decision": "reject",
+      "receipt": "4a4be551341b7fd15cc70ec10da48b932ebcc50fe5f69ce0046a40b3f1a4afd9"
+    },
+    {
+      "task": "T0002",
+      "requested": "gpt-6.1-sol",
+      "reported": null,
+      "started": "2026-12-23T13:37:24.819131+00:00",
+      "ended": "2026-12-23T13:38:34.318771+00:00",
+      "status": "complete",
+      "model_identity": "unverified",
+      "outcome": [
+        {
+          "denominator": 48,
+          "expected": 23,
+          "index": 0,
+          "metric": "三列预测相同的行数",
+          "observed": 23,
+          "observed_denominator": 48,
+          "scope": "R001 到 R048 的全部记录",
+          "source": "S001",
+          "status": "match",
+          "tolerance": 0,
+          "unit": "行"
+        }
+      ],
+      "decision": "hold",
+      "receipt": "a02fdbc3b18905da9c443dd58b22aae36715fcce5bb9dc2003563864d77ce6fc"
+    }
+  ]
+}
