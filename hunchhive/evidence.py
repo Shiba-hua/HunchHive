@@ -146,8 +146,11 @@ def _numbers(lead):
 
 def manuscript(lead):
     """Pin the exact material audited, separate from the mutable decision history."""
-    return digest({k: lead.get(k) for k in ("title", "claim", "evidence", "test", "falsifier", "measurements",
-                                             "direct", "card", "sources", "version")})
+    pinned = {k: lead.get(k) for k in ("title", "claim", "evidence", "test", "falsifier", "measurements",
+                                      "direct", "card", "sources", "version")}
+    if lead.get("responses"):
+        pinned["responses"] = lead["responses"]
+    return digest(pinned)
 
 
 def editorial_issues(lead):

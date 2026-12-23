@@ -6,7 +6,7 @@ import re
 from copy import deepcopy
 from urllib.parse import urlsplit
 
-from . import evidence, receipts, rights, selection
+from . import evidence, receipts, revisions, rights, selection
 from .catalog import validate_card
 from .resources import assess, validate_limits, charged, within_allowance
 from .precision import finite
@@ -271,7 +271,7 @@ class Hive(Store):
 
     def propose(self, pid, spec, *, lid=None, version=None, reason=None):
         """Attach evidence to a version. Changing scope always starts fresh review."""
-        schema(spec, "title claim evidence test options", "origin kind card direct rationale requires_measurement measurements falsifier supporting_sources")
+        schema(spec, "title claim evidence test options", "origin kind card direct rationale requires_measurement measurements falsifier supporting_sources responses")
         for key in ("title", "claim", "test"):
             string(spec[key], key)
         require(type(spec.get("requires_measurement", False)) is bool, "请说明是否需要数值复测")
@@ -330,6 +330,9 @@ class Hive(Store):
             record.update(id=lid, version=ver, at=now(), status="open", reason=reason or "",
                           history=history, sources=sorted(set(refs)), dependencies=[],
                           resources=estimate, decisions=[], reviews=[], grades=[], external=[])
+            record["evidence_originals"] = {e["source"]:p["sources"][e["source"]]["raw"]
+                                            for e in record["evidence"]}
+            revisions.validate_responses(record)
             record["linked"] = evidence.linked_sources(record, p["sources"])
             p["leads"][lid] = record
             self.save(db, p, "propose" if ver == 1 else "revise", f"{lid} v{ver} · {record['title']}")
@@ -463,7 +466,8 @@ class Hive(Store):
                 rights.validate_opinions(self, index, p, lead)
                 if lead["card"]:
                     evidence.require_sources(lead["card"], lead["sources"], p["sources"])
-                require(not blockers(lead), " · ".join(blockers(lead)))
+                issues = blockers(lead) + revisions.duplicate_issues(p, lead)
+                require(not issues, " · ".join(issues))
                 if action == "nominate":
                     require(lead["status"] == "open", "只能提名待审线索")
             if action == "reopen":
@@ -486,7 +490,7 @@ class Hive(Store):
 
 
 def blockers(lead):
-    reasons = evidence.editorial_issues(lead)
+    reasons = evidence.editorial_issues(lead) + revisions.issues(lead)
     if lead["resources"]["status"] != "feasible":
         reasons.append("验证资源尚不满足")
     if not lead["card"]:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from . import revisions
 from .store import now, require, schema, string
 
 
@@ -54,6 +55,8 @@ def snapshot(lead):
         ],
         "independent_reviews": reviews,
         "external": external,
+        "prior_issues": revisions.prior(lead),
+        "archived_dispositions": list(revisions.dispositions(lead).values()),
         "human_appraisals": _current(lead.get("appraisals", []), version),
         "audits": _current(lead.get("selection_audits", []), version),
     })
@@ -139,10 +142,22 @@ def adjudicate(store, pid, lid, version, review_id, verdict, reason, *, human=Fa
     require(verdict in {"no-objection", "challenge"}, "请明确外审是否提出反证")
     with store.transaction() as db:
         p = store.read(db, pid)
-        lead = _target(p, lid, version)
-        opinion = next((r for r in lead["external"] if r.get("review_id") == review_id
+        require(type(version) is int and lid in p["leads"], "外审版本无效")
+        lead = p["leads"][lid]
+        require(not lead.get("merged_into"), "合并中的从项须先解除合并")
+        source = next((v for v in [*lead["history"], lead] if v["version"] == version), None)
+        require(source is not None, "线索版本冲突")
+        opinion = next((r for r in source["external"] if r.get("review_id") == review_id
                         and r.get("status") == "complete" and r.get("version") == version), None)
-        require(opinion and not opinion.get("disposition"), "外审记录无效、未完成或已处置")
-        opinion.update(verdict=verdict, disposition=dict(at=now(), human=True, reason=string(reason)))
+        require(opinion and not opinion.get("disposition") and review_id not in revisions.dispositions(lead),
+                "外审记录无效、未完成或已处置")
+        note = dict(verdict=verdict, disposition=dict(at=now(), human=True, reason=string(reason)))
+        if source is lead:
+            opinion.update(note)
+        else:
+            # The old snapshot must continue to show what was known at its own decision time.
+            lead.setdefault("prior_adjudications", []).append(dict(
+                note, version=version, review_id=review_id, recorded_in=lead["version"]))
+            opinion = dict(opinion, **note)
         store.save(db, p, "external-disposition", f"{review_id} · {verdict}")
     return opinion

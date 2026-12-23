@@ -36,6 +36,7 @@ RUNTIME = (
     "hunchhive/roles.py",
     "hunchhive/rights.py",
     "hunchhive/receipts.py",
+    "hunchhive/revisions.py",
     "hunchhive/selection.py",
     "hunchhive/runtime.py",
     "hunchhive/store.py",

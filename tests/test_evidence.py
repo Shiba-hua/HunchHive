@@ -58,7 +58,7 @@ class EvidenceTests(unittest.TestCase):
         def invoke(text, name, **options):
             self.request = json.loads(text.rsplit("\n\n",1)[-1])
             return dict(status="complete", requested_model=name, actual_model=actual,
-                        result=dict(summary="定向检查的替身回执", verdict="support", **response),
+                        result=dict(summary="定向检查的替身回执", verdict="support") | response,
                         thread="test-"+str(self.counter))
         return dispatch.run(self.hive,self.pid,job,invoke=invoke)
 

@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
-from . import calibration, evidence, receipts, rights, roles
+from . import calibration, evidence, receipts, revisions, rights, roles
 from .engine import (PRESENTABLE, ACTIVE, _log_blob, _use, active, distinct,
                      elapsed, field, projects, usage)
 from .store import digest, dumps, now, require, schema, seconds, sha, string
@@ -129,6 +129,10 @@ def _assemble(store, p, job):
             material["measurements"] = lead.get("measurements", [])
             material["falsifier"] = lead.get("falsifier")
             material["direct"] = lead.get("direct")
+            if lead.get("responses"):
+                material["revision_responses"] = lead["responses"]
+                material["issue_types"] = {i["key"]: i["issue"] for i in revisions.prior(lead)
+                                           if i["key"] in lead["responses"]}
         if role == "grave-digger":
             material["previous_decisions"] = lead["decisions"]
     for key in distinct(job.get("messages", [])):
@@ -270,6 +274,9 @@ def _finish(store, pid, tid, token, result):
                     t["calibration_reference"] = src["reference"]
                 papers = [s for s in t["sources"] if _use(p, s)["kind"] == "paper"]
                 answer = roles.validate(t["role"], result["result"], t["sources"])
+                if t["role"] == "auditor" and "resolutions" in answer:
+                    require(set(answer["resolutions"]) == set(lead.get("responses", {})),
+                            "审计处置须逐项对应本版修订说明")
                 if t["role"] == "librarian" and answer["novelty"] != "unknown":
                     require(any(c["source"] in papers for c in answer["citations"]),
                             "文献结论至少须有一项来自本次所读的原始文献")

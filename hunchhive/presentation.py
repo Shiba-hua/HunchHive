@@ -7,7 +7,7 @@ import statistics
 import tempfile
 
 from .catalog import render_catalog
-from . import evidence, rights, selection
+from . import evidence, revisions, rights, selection
 from .engine import PRESENTABLE, _ids, _use, active, blockers, field, projects, usage
 from .precision import browser_copy
 from .store import dumps, now, require
@@ -44,7 +44,7 @@ def _sort(lead):
 
 def _article(lead):
     if lead["card"] and lead["status"] != "invalid":
-        return dict(lead["card"], status=lead["status"] if lead["status"] in PRESENTABLE else "candidate")
+        return dict(lead["card"], status=lead["status"])
     return None
 
 
@@ -96,7 +96,7 @@ def brief(p):
             "tasks": {t["id"]: [t["role"], t["status"]] for t in p["tasks"].values()},
             "leads": [{"id": l["id"], "version": l["version"], "title": l["title"], "status": l["status"],
                        "grade": [g["score"] for g in l["grades"]], "merged_into": l.get("merged_into"),
-                       "issues": blockers(l)} for l in sorted(p["leads"].values(), key=_sort)],
+                       "issues": blockers(l) + revisions.duplicate_issues(p, l)} for l in sorted(p["leads"].values(), key=_sort)],
             "recent_messages": [m for m in p["messages"] if m["valid"]][-5:]}
 
 
@@ -114,9 +114,10 @@ def inspect(store, pid, key, *, history=False, packet=False):
         return p["sources"][key]
     if key in p["leads"]:
         lead = dict(p["leads"][key])
+        lead["issues"] = blockers(lead) + revisions.duplicate_issues(p, lead)
+        lead["prior_issues"] = revisions.prior(lead)
         if not history:
             lead.pop("history")
-        lead["issues"] = blockers(lead)
         return lead
     return field({m["id"]: m for m in p["messages"]}, key, "对象")
 
@@ -126,7 +127,7 @@ def publishable(store, p):
     for l in p["leads"].values():
         if l["status"] not in PRESENTABLE or l.get("merged_into"):
             continue
-        require(not blockers(l), "线索需要重新核查")
+        require(not (blockers(l) or revisions.duplicate_issues(p, l)), "线索需要重新核查")
         require(not any(t["lead"] == l["id"] for t in active(p)), "仍有未结束的复核")
         evidence.require_sources(l["card"], l["sources"], p["sources"])
         with store.transaction(False) as db:

@@ -41,7 +41,7 @@ const events = {
   post: "论坛发言", receive: "接收资料", share: "共享资料", merge: "合并线索", unmerge: "撤销合并",
   dispatch: "分派任务", start: "启动任务", settle: "结算任务", recover: "核实任务退出",
   reserve: "预留算力", release: "结算算力",
-  external: "登记外审", "external-start": "启动外审", "external-end": "结束外审",
+  "external-disposition": "处置外审意见", external: "登记外审", "external-start": "启动外审", "external-end": "结束外审",
   "task-started": "任务开始", "task-finished": "任务结束",
 };
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
@@ -703,7 +703,8 @@ function cardFigures(parent, card, placement) {
 }
 
 function cardView(card) {
-  const content = pane("成果条目", "card");
+  const published = ["candidate", "endorsed", "finding", "historical"].includes(card.status);
+  const content = pane(published ? "成果条目" : "草稿预览", "card");
   const meta = node("div", "record-meta");
   if (card.id) meta.append(node("span", "identifier", card.id));
   if (card.chapter) meta.append(node("span", "", card.chapter));
@@ -891,6 +892,13 @@ function selectionView(lead) {
       list(q.checks).length + " 份 · 记录的异议 " + (list(q.contrary).length + list(q.external_challenges).length) + " 项");
     for (const check of list(q.contrary)) section.append(node("p", "prose", check.task + " · " + check.answer.summary));
   }
+  for (const prior of list(snapshot.prior_issues)) {
+    line("旧版 v" + prior.version + " · " + prior.key, prior.issue + " · " + prior.status);
+    section.append(node("p", "prose", prior.claim + "　" + prior.summary));
+    if (prior.response) line("修订说明", prior.response);
+  }
+  for (const record of list(snapshot.archived_dispositions))
+    line("原外审 " + record.review_id, record.disposition.reason);
   for (const review of list(snapshot.human_appraisals))
     line("研究者评价", review.rationale);
   if (data) line("遴选时记录", data.id + " · v" + data.version + " · 保留当时的 " + list(data.independent_reviews).length + " 份核查");

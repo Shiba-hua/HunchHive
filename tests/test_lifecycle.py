@@ -175,6 +175,7 @@ class LifecycleTests(unittest.TestCase):
         spec = self.spec(card=self.card(lead), requires_measurement=True, origin=[observation["id"]],
                          falsifier=FALSIFIER, measurements=[dict(MEASURE, value=2, tolerance=0,
                                                                denominator=4, evidence=0)])
+        spec["responses"] = {challenge["id"]: "Group labels could confound the comparison. Limit the claim to the observed sample."}
         current = self.hive.propose(self.pid, spec, lid=lead, version=1, reason="Limit the scope.")
         self.assertEqual((current["version"], current["resources"]["status"]), (2, "feasible"))
         v2 = {"lead": lead, "version": 2}
@@ -193,7 +194,8 @@ class LifecycleTests(unittest.TestCase):
                   sources=[paper], **v2)
         for role in ("peer-reviewer", "auditor", "safety-reader"):
             with self.subTest(role=role):
-                reply_fields = dict(support, checks=dict.fromkeys(evidence.CHECKS, True)) if role == "auditor" else support
+                reply_fields = (dict(support, checks=dict.fromkeys(evidence.CHECKS, True),
+                                     resolutions={challenge["id"]: True}) if role == "auditor" else support)
                 self.send(role, reply_fields, **v2)
         self.refuse_dispatch({"role": "re-measurer", "sources": [self.raw], "focus": BLIND_FOCUS,
                               "parents": [captain["id"]], **v2}, reason="独立任务")

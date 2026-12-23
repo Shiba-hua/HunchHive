@@ -13,7 +13,7 @@
 - [离线目录](docs/catalog.md) 说明分类、证据、图表、排版和引用规则。
 
 - [资料权限](docs/rights.md)、[人工校准](docs/calibration.md)、[证据比较](docs/evidence.md)、[数值精度](docs/measurement-precision.md)和[遴选记录](docs/selection.md)说明材料、数值和提名各自的检查。
-- [首轮独立审查与修订](docs/validation/first-review.md)、[第二轮复核](docs/validation/second-review.md)、[第三轮复核](docs/validation/third-review.md)、[第四轮复核](docs/validation/fourth-review.md)和[第五轮复核](docs/validation/fifth-review.md)保留各次否决与复验依据。
+- [首轮独立审查与修订](docs/validation/first-review.md)、[第二轮复核](docs/validation/second-review.md)、[第三轮复核](docs/validation/third-review.md)、[第四轮复核](docs/validation/fourth-review.md)、[第五轮复核](docs/validation/fifth-review.md)和[第六轮复核](docs/validation/sixth-review.md)保留各次否决与复验依据。
 
 ## 复刻依据
 
@@ -33,5 +33,5 @@
 
 - [验收记录](docs/validation/README.md) 区分独立验收、实际观察和定向测试。
 - [试运行报告](docs/trial.md)、[预先登记](docs/validation/trial-plan.md)、[脱敏回执](docs/validation/trial.json) 与[数据准备](tools/trial/README.md) 记录一次实际调查。
-- [资源边界核验](docs/validation/resources.md) 附两套预先锁定的判定题。
+- [资源边界核验](docs/validation/resources.md) 附三套预先锁定的判定题及四次定向判定。
 - [第三方材料](THIRD_PARTY.md) 及[项目许可](LICENSE) 说明各部分的来源和使用条件。

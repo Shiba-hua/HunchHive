@@ -68,6 +68,10 @@ def prompt(role, material):
             fmt += ("逐项判断稿件标题、核心主张、证据与出处、可能推翻的条件、数值覆盖和实验披露。"
                     "重点查找正文中没有列入核对计划的测量、误标为推导的经验判断和无直接证据的结果。"
                     "全部核实或确实不适用的项目才填 true，未核实或不一致的填 false 并说明原因。")
+            if material.get("revision_responses"):
+                fmt += ("另加 resolutions 对象，逐一以 revision_responses 的原编号为键，值为布尔值。"
+                        "逐项查明所述反证是否确已由本版证据、读数更正或缩小的主张解决。"
+                        "不要因文字表示已处理就通过。依据不足填 false，并在 summary 说明。")
         if role == "mock-grader":
             fmt += "另加 scientific 和 technical 两个字段，分别填入 1 至 5 的整数。另加 probability，填 0 至 1 的主观概率。"
         if role == "librarian":
@@ -84,9 +88,12 @@ def validate(role, answer, sources=()):
     fields = ("observations" if role in OBSERVERS else "next" if role in DISCUSSION else
               "verdict scientific technical probability" if role == "mock-grader" else
               "verdict novelty citations" if role == "librarian" else "verdict")
-    schema(answer, "summary " + fields, {"re-measurer": "measurements", "auditor": "checks"}.get(role, ""))
+    schema(answer, "summary " + fields, {"re-measurer": "measurements", "auditor": "checks resolutions"}.get(role, ""))
     if "measurements" in answer:
         evidence.validate_reading(answer["measurements"])
+    if "resolutions" in answer:
+        require(isinstance(answer["resolutions"], dict) and all(
+            type(v) is bool for v in answer["resolutions"].values()), "修订核查须为逐项布尔值")
     if "checks" in answer:
         schema(answer["checks"], " ".join(evidence.CHECKS))
         require(all(type(v) is bool for v in answer["checks"].values()), "逐项核查必须使用布尔值")

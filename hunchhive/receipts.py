@@ -40,9 +40,9 @@ def check_input(store, project, task):
     require(bool(prompt), f"{tid} 派工内容为空")
 
 
-def _check_completed(store, p, t):
+def _check_completed(store, p, t, *, historical=False):
     tid = t["id"]
-    require(t.get("status") == "complete" and t.get("valid"), f"{tid} 上游工作未完成或已失效")
+    require(t.get("status") == "complete" and (historical or t.get("valid")), f"{tid} 上游工作未完成或已失效")
     check_input(store, p, t)
     if "result_binding" in t:
         require(t["result_binding"] == digest([t.get("request_binding"), t.get("receipt"),
@@ -105,7 +105,34 @@ def job_inputs(store, project, job):
     return dependencies(store, project, tasks=work, messages=job.get("messages", []))
 
 
+def _check_history(store, p, lead):
+    """Authenticate a past objection, not its validity as current research input."""
+    from .revisions import prior, dispositions
+    if not lead.get("history"):
+        return
+    relevant = {i["key"] for i in prior(lead)} | set(dispositions(lead))
+    for old in lead["history"]:
+        for r in old["reviews"]:
+            if r["task"] not in relevant:
+                continue
+            task = p["tasks"].get(r["task"])
+            require(task and task["lead"] == lead["id"] and task["version"] == old["version"]
+                    and task["role"] == r["role"], "旧版复核与线索不符")
+            data = _check_completed(store, p, task, historical=True)
+            require(digest(data.get("result")) == digest(r["answer"]), "旧版异议与回执不符")
+        for r in old["external"]:
+            if r.get("status") != "complete" or r.get("mode") != "bridge":
+                continue
+            task = p["tasks"].get(r["id"])
+            require(task and task["lead"] == lead["id"] and task["version"] == old["version"]
+                    and task["role"] == "external", "旧版外审与线索不符")
+            data = _check_completed(store, p, task, historical=True)
+            require(data.get("review_id") == r["review_id"] and data.get("text") == r.get("text"),
+                    "旧版外审与回执不符")
+
+
 def confirm(store, p, lead):
+    _check_history(store, p, lead)
     tasks = set(lead.get("origin", []))
     reviews = {r["task"]:r for r in lead["reviews"]}
     tasks.update(reviews)
