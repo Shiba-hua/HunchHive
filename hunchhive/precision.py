@@ -1,13 +1,23 @@
-"""Exact resource numbers at the JSON and ledger boundaries."""
+"""Exact resource and measurement numbers at the JSON and ledger boundaries."""
 from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 import json
 import math
+import sys
 
 
 _COUNTS = {"gpus", "max_gpus", "max_workers", "max_calls"}
 _HOURS = {"hours", "gpu_hours", "max_gpu_hours"}
 _MAX_EXPONENT = 10000
+# Leave room for both ends of the supported exponent range and JSON punctuation.
+_MAX_LITERAL = 2 * _MAX_EXPONENT + 32
+_INT_DIGITS = min(sys.get_int_max_str_digits() or 4300, 4300)
+_INT_LIMIT = 10 ** _INT_DIGITS
+_MAX_COUNT_EXPANSION = 2 * 1024 * 1024
+_MEASUREMENTS = {
+    "measurements": {"value", "tolerance", "denominator"},
+    "comparison": {"expected", "observed", "tolerance", "denominator", "observed_denominator"},
+}
 
 
 def _bounded(value):
@@ -21,50 +31,95 @@ def finite(value):
             type(value) is Decimal and _bounded(value))
 
 
+def measurement_number(value):
+    """Only finite, serializable base-ten inputs. Never coerce bool or a string."""
+    if type(value) is int:
+        return -_INT_LIMIT < value < _INT_LIMIT
+    return type(value) in (float, Decimal) and finite(value)
+
+
 def number(value):
     # Floats from Python callers have already been rounded.
     return Fraction(str(value)) if type(value) is float else Fraction(value)
 
 
 def decimal(text):
-    if "_" in text:
-        raise ValueError("资源数值无效")
+    if len(text) > _MAX_LITERAL or "_" in text:
+        raise ValueError("数值无效")
     try:
         value = Decimal(text)
     except InvalidOperation:
-        raise ValueError("资源数值无效") from None
+        raise ValueError("数值无效") from None
     if not _bounded(value):
-        raise ValueError("资源数值超出支持范围")
+        raise ValueError("数值超出支持范围")
     return value
 
 
-def loads(text, *, object_pairs_hook=None, stored=False):
-    """Keep decimals only in resource fields. Other schemas still expect floats."""
-    def convert(item, key=None, parent=None):
+def _integer(text):
+    if len(text.removeprefix("-")) > _INT_DIGITS:
+        raise ValueError("整数超出支持范围")
+    return int(text)
+
+
+def _resource(value, key, parent, stored):
+    if key in _COUNTS and not stored and value == value.to_integral_value():
+        return int(value)
+    if key == "max_minutes" and value:
+        # Dispatcher multiplies this by 60 and subtracts float elapsed seconds.
+        return Fraction(value)
+    if key == "reserved_hours" or (key == "gpu_hours" and "allocations" in parent):
+        # Keep the public Python display type whenever it round-trips.
+        approx = float(value)
+        return approx if Decimal(repr(approx)) == value else value
+    if key in _HOURS or (key == "minutes" and "gpus" in parent):
+        return value
+    if key == "actual" and parent.get("actual_exact"):
+        return value
+    return _as_float(value)
+
+
+def _as_float(value):
+    approx = float(value)
+    if not math.isfinite(approx):
+        raise ValueError("浮点数超出支持范围")
+    return approx
+
+
+def loads(text, *, object_pairs_hook=None, stored=False, model=False):
+    """Decode measurement rows exactly, leaving ordinary JSON schemas unchanged."""
+    # Many compact count tokens must not expand into an enormous receipt.
+    extra_digits = 0
+
+    def convert(item, collection=None):
+        nonlocal extra_digits
         if isinstance(item, dict):
-            for k, v in item.items():
-                item[k] = convert(v, k, item)
+            # Also cover a single row or a list decoded without its wrapper.
+            if collection is None and {"metric", "scope", "unit", "denominator"} <= item.keys():
+                collection = "measurements" if "value" in item else "comparison"
+            fields = _MEASUREMENTS.get(collection, ())
+            for key, value in item.items():
+                if type(value) is not Decimal:
+                    item[key] = convert(value, key)
+                elif key in fields:
+                    # Never truncate a fractional count. Validation rejects it.
+                    if key == "denominator" and not stored and value == value.to_integral_value():
+                        extra_digits += max(0, value.as_tuple().exponent)
+                        if value.adjusted() >= _INT_DIGITS or extra_digits > _MAX_COUNT_EXPANSION:
+                            raise ValueError("分母超出支持范围")
+                        item[key] = int(value)
+                elif model:
+                    item[key] = _as_float(value)
+                else:
+                    item[key] = _resource(value, key, item, stored)
         elif isinstance(item, list):
-            for i, v in enumerate(item):
-                item[i] = convert(v)
+            for i, value in enumerate(item):
+                item[i] = convert(value, collection)
         elif type(item) is Decimal:
-            if key in _COUNTS and not stored and item == item.to_integral_value():
-                return int(item)
-            if key == "max_minutes" and item:
-                # Dispatcher multiplies this by 60 and subtracts float elapsed seconds.
-                return Fraction(item)
-            if key == "reserved_hours" or (key == "gpu_hours" and "allocations" in parent):
-                # Keep the public Python display type whenever it round-trips.
-                approx = float(item)
-                return approx if Decimal(repr(approx)) == item else item
-            if key in _HOURS or (key == "minutes" and "gpus" in parent):
-                return item
-            if key == "actual" and parent.get("actual_exact"):
-                return item
-            return float(item)
+            return _as_float(item)
         return item
 
-    return convert(json.loads(text, parse_float=decimal, object_pairs_hook=object_pairs_hook))
+    return convert(json.loads(text, parse_float=decimal, parse_int=_integer, parse_constant=decimal,
+                              object_pairs_hook=object_pairs_hook))
 
 
 def _decimal_ratio(value):
@@ -95,7 +150,7 @@ def _literal(value):
             raise ValueError("不能以有限小数存储该分数")
         value = exact
     if not _bounded(value):
-        raise ValueError("资源数值超出支持范围")
+        raise ValueError("数值超出支持范围")
     # Preserve the original canonical JSON spelling of legacy floats, including
     # 1.0, -0.0 and 1e-07, only when it denotes exactly the same decimal.
     approx = float(value)

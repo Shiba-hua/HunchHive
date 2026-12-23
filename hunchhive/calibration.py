@@ -1,6 +1,7 @@
 """Ledger-based separation of human calibration examples from blind reviews."""
 from __future__ import annotations
 
+from graphlib import CycleError, TopologicalSorter
 import json
 import re
 
@@ -14,6 +15,8 @@ _WORKFLOW_KINDS = frozenset(roles.RULES) | {
 _TEXT_FIELDS = ("body", "next", "rationale", "reason", "summary", "text")
 _JSON_START = re.compile(r'[\[{]')
 _MAX_JSON_FAILURES = 10000
+_INTERNAL = re.compile(r"(?:(P[0-9]+)/)?(HH-[0-9]+)", re.I | re.ASCII)
+_RESERVED = re.compile(r"^P\d+\s*[/\\]|(?:^|[/\\])\s*HH\s*-", re.I)
 
 
 def validate_reference(reference):
@@ -21,6 +24,8 @@ def validate_reference(reference):
     schema(reference, "lead version")
     lid = string(reference["lead"], "校准参考条目编号", 180)
     require(lid == reference["lead"], "校准参考条目编号不能带首尾空白")
+    require(not _RESERVED.search(lid) or _INTERNAL.fullmatch(lid),
+            "账本内校准参考须填写 HH-编号 或 P编号/HH-编号")
     version = reference["version"]
     require(type(version) is int and version > 0, "校准参考条目版本须为正整数")
 
@@ -43,6 +48,80 @@ def _versions(lead):
     return (lead, *lead.get("history", ()))
 
 
+def _public_imports(index, pid, destination, roots, store):
+    """Map public evidence to the local snapshots used by share, including reused copies."""
+    upstream = index.verify_inputs(pid, roots, send=True, store=store)
+    require(all(index.items[k]["access"] == "public" for k in upstream),
+            "跨委托校准参考仅可使用公开材料")
+
+    # share can reuse a pre-existing public entry without writing shared_from.
+    # Require the entire parent mapping, not just a similar URI or an alias.
+    def identity(item):
+        return digest([item.get(k) for k in ("uri", "version", "kind", "raw", "view", "masked", "transformation")])
+
+    copies = {identity(item): sid for sid, item in index.items.items()
+              if index.owner[sid] == destination and item["status"] == "active" and item["access"] == "public"}
+    mapped = {key: copies.get(identity(index.items[key])) for key in upstream}
+    require(all(mapped.values()), "跨委托校准参考须先共享对应的公开材料")
+    for key, local in mapped.items():
+        original, copy = index.items[key], index.items[local]
+        require(original.get("grant") == copy.get("grant") and
+                set(copy.get("parents", ())) == {mapped[k] for k in original.get("parents", ())} and
+                all(copy.get(k) == mapped.get(original.get(k)) for k in ("code", "benchmark")),
+                "跨委托校准参考的来源或授权不一致")
+    return {mapped[key] for key in roots}
+
+
+def _reference_sources(index, p, reference, *, store, targets=(), send=False):
+    """Resolve the named version. Old evidence counts for overlap, never as a live parent."""
+    validate_reference(reference)
+    match = _INTERNAL.fullmatch(reference["lead"])
+    if not match:
+        return set(), set()
+
+    qualifier, lid = match.groups()
+    lid = lid.upper()
+    require(lid not in targets, "人工校准样例不能引用待评线索或其合并条目的任何版本")
+    owners = [q for q in index.projects if lid in q["leads"]]
+    require(len(owners) == 1 and (not qualifier or qualifier.upper() == owners[0]["id"]),
+            "校准参考条目未登记或所属委托不符")
+    owner = owners[0]
+    pid = owner["id"]
+    lead = owner["leads"][lid]
+    require(lead.get("version") == reference["version"], "校准参考条目版本已改变或不存在")
+    family = _lead_family(owner, lead)
+    require(family.isdisjoint(targets), "人工校准样例不能引用待评线索或其合并条目的任何版本")
+
+    # Only evidence belongs here. Review dependencies can include this very
+    # example and are not part of the case independently appraised by a human.
+    roots, past = set(), set()
+    for key in family:
+        member = owner["leads"].get(key)
+        require(member and member.get("status") in {"open", "candidate", "endorsed", "finding", "hold", "reject"}
+                and member.get("sources"), "校准参考条目或合并条目已失效或缺少依据")
+        roots.update(member["sources"])
+        for previous in member.get("history", ()):
+            past.update(previous.get("sources", ()))
+
+    if pid == p["id"]:
+        # Ignore unrelated changes to the reference's reviews or decisions.
+        require(lid in p["leads"] and _lead_family(p, p["leads"][lid]) == family and
+                all(p["leads"].get(key, {}).get(field) == owner["leads"][key].get(field)
+                    for key in family for field in ("version", "sources", "merged_into", "status")),
+                "校准参考条目有变动，请重新读取")
+    else:
+        roots = _public_imports(index, pid, p["id"], roots, store)
+
+    index.verify_inputs(p["id"], roots, send=send, store=store)
+    return roots, past
+
+
+def internal_reference_source_ids(index, p, reference, *, store=None):
+    """Local parents to union with operator-supplied parents before registration."""
+    roots, _ = _reference_sources(index, p, reference, store=store)
+    return sorted(roots)
+
+
 def _lineage(index, src):
     try:
         return {src["id"], *index.related(src, papers=True, upstream=True)}
@@ -61,9 +140,11 @@ def _fold(value):
     return " ".join(value.split())
 
 
-def _known_artifacts(store, projects, pid, target_leads, exclude_task):
+def _known_artifacts(store, projects, pid, target_leads, exclude_task, reference):
     """Index records, substantive text fields and immutable workflow blobs."""
     hashes, texts = set(), set()
+    match = _INTERNAL.fullmatch(reference["lead"])
+    allowed = (match[2].upper(), reference["version"]) if match else None
 
     def add_text(value):
         if isinstance(value, str) and value.strip():
@@ -92,9 +173,13 @@ def _known_artifacts(store, projects, pid, target_leads, exclude_task):
                 # Failed settlement can retain a response without a task answer.
                 try:
                     receipt = json.loads(_load(store, task["receipt"]))
+                    require(isinstance(receipt, dict), "已有答复回执格式无效")
                 except (ValueError, RecursionError):
-                    raise ValueError("无法核验已有答复回执") from None
-                require(isinstance(receipt, dict), "已有答复回执格式无效")
+                    # Keep the fingerprint, but a broken unrelated failed job
+                    # is not a dependency of this submission.
+                    if local and task.get("lead") in target_leads:
+                        raise ValueError("无法核验已有答复回执") from None
+                    continue
                 answer = receipt.get("result")
                 if isinstance(answer, dict):
                     add_record(answer)
@@ -109,9 +194,16 @@ def _known_artifacts(store, projects, pid, target_leads, exclude_task):
             target = local and lid in target_leads
             for version in _versions(other):
                 for key in ("reviews", "grades", "external", "appraisals", "decisions"):
-                    if key in {"appraisals", "decisions"} and not target:
+                    if key == "decisions" and not target:
                         continue
                     for record in version.get(key, ()):
+                        # A known human appraisal is usable only for its own
+                        # live case, even if someone relabels an old snapshot.
+                        if (key == "appraisals" and not target and version is other and
+                                (lid, version["version"]) == allowed and
+                                (record.get("lead"), record.get("version")) == allowed and
+                                record.get("independent") is True and record.get("human") is True):
+                            continue
                         if local and exclude_task is not None and record.get("task") == exclude_task:
                             continue
                         add_record(record)
@@ -155,7 +247,7 @@ def _json_values(text):
             yield obj
 
 
-def _matches(data, hashes, texts):
+def _matches(data, hashes, texts, *, appraisal_ids=None, version=None):
     if sha(data.strip()) in hashes:
         return True
     # Decode spans of UTF-8 text even if raw snapshots contain some binary bytes.
@@ -179,6 +271,14 @@ def _matches(data, hashes, texts):
         elif isinstance(value, list):
             pending.extend(value)
         elif isinstance(value, dict):
+            # An independently supplied appraisal can name a ledger case even
+            # when its exact text has never been stored by selection.appraise.
+            lid = value.get("lead")
+            if (appraisal_ids is not None and value.get("human") is True and
+                    isinstance(lid, str) and _RESERVED.search(lid.strip()) and
+                    (lid.upper() not in appraisal_ids or type(value.get("version")) is not int or
+                     value["version"] != version or value.get("independent") is not True)):
+                return True
             try:
                 if digest(value) in hashes:
                     return True
@@ -187,6 +287,40 @@ def _matches(data, hashes, texts):
                 pass
             pending.extend(value.values())
     return False
+
+
+def _resolve_lineage(store, index, p, lineage, *, targets=(), selected=None):
+    # Follow implicit edges too, including old entries without parents and
+    # aliases registered after dispatch. Never recurse into another grade.
+    overlap = set()
+    pending = sorted(k for k in lineage if "reference" in index.items[k] and k != selected)
+    if selected:
+        pending.append(selected)
+    links = {}
+    while pending:
+        key = pending.pop()
+        if key in links:
+            continue
+        item = index.items[key]
+        roots, past = _reference_sources(index, p, item["reference"], store=store,
+                                         targets=targets, send=True)
+        linked = set()
+        for root in roots:
+            require(item["access"] != "public" or index.items[root]["access"] == "public",
+                    "校准样例不能放宽参考材料权限")
+            linked.update(_lineage(index, index.items[root]))
+        links[key] = {k for k in linked if "reference" in index.items[k]}
+        pending.extend(links[key] - links.keys())
+        lineage.update(linked)
+        for root in past:
+            require(root in index.items, "校准参考旧版的依据未登记")
+            overlap.update(_lineage(index, index.items[root]))
+    try:
+        TopologicalSorter(links).prepare()
+    except CycleError:
+        raise ValueError("校准参考材料存在循环引用") from None
+
+    return lineage, overlap | lineage
 
 
 def validate(store, index, p, lead, src, *, exclude_task=None):
@@ -209,7 +343,6 @@ def validate(store, index, p, lead, src, *, exclude_task=None):
     latest = current["leads"].get(lid) if current else None
     require(latest and latest["version"] == lead.get("version"), "待评线索版本已改变")
     family = _lead_family(current, latest) | _lead_family(p, lead)
-    target_ids = {key.casefold() for key in family}
 
     if exclude_task is not None:
         require(isinstance(exclude_task, str), "重验需要有效盲评任务编号")
@@ -218,38 +351,40 @@ def validate(store, index, p, lead, src, *, exclude_task=None):
                 task.get("version") == lead["version"] and task.get("job", {}).get("calibration") == sid,
                 "只能排除正在重验的校准盲评自身")
 
-    def check_reference(metadata):
-        validate_reference(metadata)
-        ref = metadata["lead"].casefold()
-        require(ref not in target_ids and ref.removeprefix(pid.casefold() + "/") not in target_ids,
-                "人工校准样例不能引用待评线索或其合并条目的任何版本")
-
-    check_reference(reference)
-    lineage = _lineage(index, src)
+    lineage, overlap = _resolve_lineage(store, index, p, _lineage(index, src), targets=family, selected=sid)
     target_sources = set()
     for state in (current, p):
         for key in family:
             if key in state["leads"]:
                 for version in _versions(state["leads"][key]):
                     target_sources.update(version.get("sources", ()))
+    evidence = set()
     for key in target_sources:
         item = index.items.get(key)
         require(item is not None, "待评线索的材料未登记，无法核验校准样例")
-        require(lineage.isdisjoint(_lineage(index, item)), "校准样例与待评线索使用了同源材料")
+        evidence.update(_lineage(index, item))
+    _, target_overlap = _resolve_lineage(store, index, p, evidence)
+    require(overlap.isdisjoint(target_overlap), "校准样例与待评线索使用了同源材料")
 
     # A packet built from an older project copy must still see newer indexed
     # evidence. Conversely, a caller's transaction may have unsaved additions.
     projects = index.projects if p == current else (*index.projects, p)
-    hashes, texts = _known_artifacts(store, projects, pid, family, exclude_task)
+    hashes, texts = _known_artifacts(store, projects, pid, family, exclude_task, reference)
+    appraisal_ids = set()
+    match = _INTERNAL.fullmatch(reference["lead"])
+    if match:
+        ref_id = match[2].upper()
+        owner = next(q["id"] for q in index.projects if ref_id in q["leads"])
+        appraisal_ids = {ref_id, f"{owner}/{ref_id}"}
     inspected = set()
-    for key in sorted(lineage):
+    for key in [sid, *sorted(lineage - {sid})]:
         item = index.items[key]
         require(item["kind"].strip().casefold() not in _WORKFLOW_KINDS,
                 "校准样例的别名或上游登记为工作记录、评分或答复")
-        if key != sid and "reference" in item:
-            check_reference(item["reference"])
         for blob in {item["raw"], item["view"]} - inspected:
             data = _load(store, blob)
-            require(blob not in hashes and not _matches(data, hashes, texts),
+            require(blob not in hashes and not _matches(
+                data, hashes, texts, appraisal_ids=appraisal_ids if key == sid else None,
+                version=reference["version"]),
                     "校准样例的原件、匿名视图或上游含已有工作记录、人工评价、评分或答复")
             inspected.add(blob)

@@ -6,7 +6,7 @@ import re
 from copy import deepcopy
 from urllib.parse import urlsplit
 
-from . import evidence, rights, selection
+from . import evidence, receipts, rights, selection
 from .catalog import validate_card
 from .resources import assess, validate_limits, charged, within_allowance
 from .precision import finite
@@ -217,6 +217,11 @@ class Hive(Store):
             require(p["status"] != "closed" or meta["status"] in INVALID, "项目已结束")
             index = rights.Index(db)
             parents = distinct(meta.get("parents", []))
+            if "reference" in meta and meta["status"] == "active":
+                from .calibration import internal_reference_source_ids
+                linked = internal_reference_source_ids(index, p, meta["reference"], store=self)
+                parents = list(dict.fromkeys([*parents, *linked]))
+                meta = dict(meta, parents=parents)
             index.verify_inputs(pid, parents, store=self)
             for parent in parents:
                 src = _use(p, parent)
@@ -289,6 +294,7 @@ class Hive(Store):
                 if t["lead"]:
                     require(t["version"] == p["leads"][t["lead"]]["version"], "上游工作对应旧版本")
                 refs.extend(t["sources"])
+            receipts.dependencies(self, p, tasks=spec.get("origin", []))
             if "direct" in spec:
                 s = _use(p, spec["direct"])
                 require(s["kind"] == "experiment" and s["id"] in refs,
@@ -345,6 +351,7 @@ class Hive(Store):
                 require(body in [t["answer"]["summary"], t["answer"].get("next")], "转发须保留原话")
                 ids.update(t["sources"])
                 author = task
+            receipts.dependencies(self, p, tasks=[task] if task else [], messages=[reply] if reply else [])
             if reply:
                 prev = next((n for n in p["messages"] if n["id"] == reply), None)
                 require(prev and prev["valid"], "找不到有效讨论")

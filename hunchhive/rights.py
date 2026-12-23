@@ -453,6 +453,8 @@ def suspend_conflicting_readings(store, db, added):
 def validate_opinions(store, index, project, lead):
     """Use one gate at qualification, re-endorsement, preflight and final publication."""
     from .calibration import validate
+    from .receipts import confirm
+    confirm(store, project, lead)
     validate_measurements(store, project["id"], lead, index)
     for grade in lead.get("grades", []):
         tid = grade["task"]

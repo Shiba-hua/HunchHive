@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
-from . import calibration, evidence, rights, roles
+from . import calibration, evidence, receipts, rights, roles
 from .engine import (PRESENTABLE, ACTIVE, _log_blob, _use, active, distinct,
                      elapsed, field, projects, usage)
 from .store import digest, dumps, now, require, schema, seconds, sha, string
@@ -27,6 +27,7 @@ def _ready_sources(p, ids):
 
 def packet(store, p, job):
     text, ids = _assemble(store, p, job)
+    receipts.job_inputs(store, p, job)
     with store.transaction(False) as db:
         index = rights.Index(db)
         index.verify_inputs(p["id"], ids, send=True, store=store)
@@ -189,6 +190,7 @@ def _reserve(store, pid, job):
             owner=digest(token), manager=os.getpid(), pid=None, code_version=code_version)
         if job.get("blind_check"):
             p["tasks"][tid]["screened"] = [g["task"] for g in p["leads"][job["lead"]]["grades"]]
+        p["tasks"][tid]["request_binding"] = receipts.binding(pid,p["tasks"][tid])
         store.save(db, p, "dispatch", f"{tid} · {job['role']} · {job['model']}")
     return tid, token, text, timeout
 
@@ -258,6 +260,8 @@ def _finish(store, pid, tid, token, result):
                 require(result.get("actual_model") in (None, t["model"]), "实际模型与请求不符，回执不计入核查")
                 require(not t["job"].get("require_identity") or result.get("actual_model") is not None,
                         "这项工作要求核实模型，回执未提供实际型号")
+                receipts.check_input(store, p, t)
+                receipts.job_inputs(store, p, t["job"])
                 permissions = rights.Index(db)
                 permissions.verify_inputs(pid, t["sources"], send=True, store=store)
                 if t["job"].get("calibration"):
@@ -283,6 +287,7 @@ def _finish(store, pid, tid, token, result):
         t["identity"] = ("unverified" if t["actual_model"] is None else
                          "matched" if t["actual_model"] == t["model"] else "mismatch")
         t["receipt"] = _log_blob(store, p, dumps(result).encode())
+        t["result_binding"] = digest([t.get("request_binding"), t["receipt"], t.get("thread")])
         store.save(db, p, "settle", f"{tid} · {t['role']} · {status}")
     return {"id": tid, "status": status, "summary": reason, "answer": t.get("answer")}
 

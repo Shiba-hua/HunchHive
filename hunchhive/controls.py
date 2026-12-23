@@ -124,6 +124,8 @@ def _packet(p, lid):
 def _verify_material(store, db, p, scope):
     index = Index(db)
     index.verify_inputs(p["id"], scope["materials"], send=True, store=store)
+    from .receipts import confirm as confirm_evidence
+    confirm_evidence(store, p, p["leads"][scope["lead"]])
     try:
         for key in {p["sources"][sid][k] for sid in scope["materials"] for k in ("raw", "view")}:
             store.load(key)

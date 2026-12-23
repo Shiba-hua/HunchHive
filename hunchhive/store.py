@@ -89,7 +89,13 @@ class Store:
     def read(db, project):
         row = db.execute("SELECT data FROM projects WHERE id=?", (project,)).fetchone()
         require(row, "找不到研究委托")
-        return load_record(row[0])
+        last = db.execute("SELECT entry, hash FROM journal WHERE project=? ORDER BY seq DESC LIMIT 1",
+                          (project,)).fetchone()
+        require(last and sha(last[0].encode()) == last[1], "事件链不完整")
+        state = load_record(row[0])
+        require(state["id"] == project and load_record(last[0])["state"] == sha(row[0].encode()),
+                "项目与记录不一致")
+        return state
 
     def get(self, project):
         with self.transaction(False) as db:

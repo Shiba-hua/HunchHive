@@ -2,32 +2,36 @@
 from __future__ import annotations
 
 from decimal import Decimal
-import math
 import re
 
+from .precision import decimal, measurement_number, number
 from .store import digest, require, schema, string
 
-NUMBERS = re.compile(r"(?<![0-9.])[+\-−]?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][+\-]?\d+)?(?![0-9.])")
+NUMBERS = re.compile(
+    r"(?<![0-9.])[+\-−]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][+\-−]?\d+)?(?!\d|\.\d)"
+)
 CORE = ("metric", "scope", "unit")
 CHECKS = ("title", "claim", "evidence", "falsifier", "measurements", "experiment")
 KINDS = ("observation", "measurement", "derivation", "qualitative")
 
 
-def _num(x):
-    return type(x) in (int, float) and math.isfinite(x)
-
-
 def _tokens(text):
-    return {Decimal(t.replace(",", "").replace("−", "-"))
-            for t in NUMBERS.findall(re.sub(r"\[\d+\]", "", text))}
+    return NUMBERS.findall(re.sub(r"\[\d+\]", "", text))
 
 
 def _typed(m):
     for key in CORE:
         string(m[key], key, 500)
     den = m["denominator"]
-    require(den is None or type(den) is int and den > 0, "分母须为正整数，确无分母用 null")
-    require(_num(m["value"]), "复算数值必须是有限实数")
+    require(den is None or type(den) is int and measurement_number(den) and den > 0,
+            "分母须为正整数，确无分母用 null")
+    require(measurement_number(m["value"]), "复算数值必须是有限实数")
+
+
+def _tolerance(item):
+    tol = item["tolerance"]
+    require(measurement_number(tol) and tol >= 0, "绝对容差须为非负有限数")
+    return tol
 
 
 def validate_plan(spec):
@@ -45,11 +49,11 @@ def validate_plan(spec):
         ident = tuple(item[k] for k in CORE)
         require(ident not in seen, "同名量须区分范围、单位或指标")
         seen.add(ident)
-        tol = item["tolerance"]
-        require(_num(tol) and tol >= 0, "绝对容差须为非负有限数")
-        if tol:
+        if _tolerance(item):
             string(item.get("precision"), "非零容差的测量精度依据")
-        require(Decimal(str(item["value"])) in _tokens(spec["evidence"][i]["text"]),
+        tokens = _tokens(spec["evidence"][i]["text"])
+        values = {decimal(t.replace(",", "").replace("−", "-")) for t in tokens}
+        require(Decimal(str(item["value"])) in values,
                 "预登记值必须出现在对应证据原句中，数字请用阿拉伯数字")
     if "falsifier" in spec:
         string(spec["falsifier"], "可推翻条件")
@@ -64,28 +68,33 @@ def blind_targets(lead, ids):
 
 def validate_reading(items):
     require(isinstance(items, list), "复测回执应为数组")
-    seen = set()
+    readings = {}
     for row in items:
         schema(row, "metric scope unit denominator value")
         _typed(row)
         key = tuple(row[k] for k in CORE)
-        require(key not in seen, "同一结果不能重复登记")
-        seen.add(key)
+        require(key not in readings, "同一结果不能重复登记")
+        readings[key] = row
+    return readings
 
 
 def compare(lead, answer, ids):
     """Return an explicit result for each applicable target. A verdict is not a value."""
-    readings = answer.get("measurements", [])
+    readings = validate_reading(answer.get("measurements", []))
     comparisons = []
     for i, m in enumerate(lead.get("measurements", [])):
         source = lead["evidence"][m["evidence"]]["source"]
         if source not in ids:
             continue
-        r = next((row for row in readings if all(m[k] == row[k] for k in CORE)), None)
+        _typed(m)
+        tolerance = _tolerance(m)
+        r = readings.get(tuple(m[k] for k in CORE))
         status = "incomparable"
         if r and r["denominator"] == m["denominator"]:
-            delta = abs(Decimal(str(r["value"])) - Decimal(str(m["value"])))
-            status = "match" if delta <= Decimal(str(m["tolerance"])) else "conflict"
+            # Even Decimal subtraction rounds to the active context. Convert
+            # each operand separately before doing any arithmetic.
+            delta = abs(number(r["value"]) - number(m["value"]))
+            status = "match" if delta <= number(tolerance) else "conflict"
         comparisons.append(dict(index=i, status=status, expected=m["value"], observed=r["value"] if r else None,
                                 unit=m["unit"], source=source, scope=m["scope"], metric=m["metric"],
                                 denominator=m["denominator"], observed_denominator=r["denominator"] if r else None,

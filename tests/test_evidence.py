@@ -548,3 +548,77 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(len(self.lead()["grades"]),2)
         self.assertEqual(self.lead()["grades"][1]["reference"]["lead"],"other/clean")
         self.no_live.assert_not_called()
+
+    def test_authentic_review_files_needed_before_and_after_nomination(self):
+        self.hive.propose(self.pid,self.spec())
+        self.measure(17)
+        self.other_reviews()
+        jobs=self.hive.get(self.pid)["tasks"]
+        self.assertEqual(len(jobs),6)
+        for phase in ["nomination","export"]:
+            if phase=="export":
+                self.nominate()
+            for tid,task in jobs.items():
+                for what in ["receipt","prompt"]:
+                    with self.subTest(task=tid,phase=phase,blob=what):
+                        path=self.hive.path/"blobs"/task[what]
+                        raw=path.read_bytes()
+                        path.write_bytes(b"changed bytes")
+                        try:
+                            if phase=="nomination":
+                                with self.assertRaisesRegex(ValueError,what):
+                                    self.nominate()
+                            else:
+                                with self.assertRaisesRegex(ValueError,what):
+                                    presentation.export(self.hive,self.pid,self.d/"stale","catalog")
+                                self.assertFalse((self.d/"stale").exists())
+                        finally:
+                            path.write_bytes(raw)
+        self.assertTrue(presentation.export(self.hive,self.pid,self.d/"final","catalog").is_file())
+        self.hive.verify()
+
+    def test_chained_or_forwarded_answers_need_their_initial_receipts(self):
+        def invoke(prompt,model,**kw):
+            self.counter+=1
+            return dict(status="complete",requested_model=model,thread=str(self.counter),
+                        result=dict(summary="draft discussion",next="check further"))
+        job=dict(role="coordinator",model="test")
+        parent=dispatch.run(self.hive,self.pid,job,invoke=invoke)
+        forwarded=self.hive.post(self.pid,"draft discussion",task=parent["id"])
+        child=dispatch.run(self.hive,self.pid,dict(job,messages=[forwarded["id"]]),invoke=invoke)
+        paths=self.hive.get(self.pid)["tasks"]
+        prompt=self.hive.path/"blobs"/paths[parent["id"]]["prompt"]
+        prompt.unlink()
+        with self.assertRaisesRegex(ValueError,"prompt"):
+            self.hive.propose(self.pid,dict(self.spec(),origin=[child["id"]]))
+        with self.assertRaisesRegex(ValueError,"prompt"):
+            dispatch.preview(self.hive,self.pid,dict(job,parents=[child["id"]]))
+        with self.assertRaisesRegex(ValueError,"prompt"):
+            self.hive.post(self.pid,"draft discussion",task=parent["id"])
+
+    def test_input_and_result_cannot_be_swapped_between_current_review_tasks(self):
+        from hunchhive.receipts import confirm
+        self.hive.propose(self.pid,self.spec())
+        self.measure(17)
+        self.other_reviews()
+        for field in ("receipt","prompt","answer","thread","role","sources"):
+            with self.subTest(field=field):
+                p=self.hive.get(self.pid)
+                a,b=p["tasks"]["T0001"],p["tasks"]["T0002"]
+                a[field],b[field]=b[field],a[field]
+                with self.assertRaises(ValueError):
+                    confirm(self.hive,p,p["leads"]["HH-001"])
+        self.nominate()
+
+    def test_unrelated_receipt_damage_does_not_block_other_task(self):
+        def invoke(prompt,model,**kw):
+            return dict(status="complete",requested_model=model,thread="unrelated",
+                        result=dict(summary="unrelated message",next="nothing"))
+        dispatch.run(self.hive,self.pid,dict(role="captain",model="test"),invoke=invoke)
+        self.hive.propose(self.pid,self.spec())
+        self.measure(17)
+        self.other_reviews()
+        old=self.hive.get(self.pid)["tasks"]["T0001"]
+        (self.hive.path/"blobs"/old["receipt"]).unlink()
+        self.assertEqual(self.nominate()["status"],"candidate")
+        self.assertTrue(presentation.export(self.hive,self.pid,self.d/"pass","catalog").is_file())

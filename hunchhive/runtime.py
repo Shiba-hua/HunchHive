@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import precision
+
 
 _POLL_SECONDS = 0.3
 _CHUNK_BYTES = 64 * 1024
@@ -70,20 +72,9 @@ def _unique_keys(pairs):
     return result
 
 
-def _finite_float(literal):
-    value = float(literal)
-    # parse_float receives exponents as well as parse_constant's special values.
-    if not math.isfinite(value):
-        raise ValueError()
-    return value
-
-
 def _json_object(text, reason):
     try:
-        value = json.loads(
-            text, object_pairs_hook=_unique_keys,
-            parse_float=_finite_float, parse_constant=_finite_float,
-        )
+        value = precision.loads(text, object_pairs_hook=_unique_keys, model=True)
         if not isinstance(value, dict):
             raise ValueError()
         return value
@@ -180,8 +171,8 @@ class _Turn:
                 result = _json_object(item["text"], "invalid_final_json")
                 # Escaped, unpaired surrogates parse in Python but cannot round-trip as UTF-8.
                 try:
-                    json.dumps(result, ensure_ascii=False).encode("utf-8")
-                except (UnicodeError, RecursionError):
+                    precision.dumps(result).encode("utf-8")
+                except (ValueError, RecursionError):
                     raise _Stop("invalid_final_json") from None
                 self.result = result
         else:

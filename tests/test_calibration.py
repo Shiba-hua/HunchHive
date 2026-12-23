@@ -70,7 +70,11 @@ class CalibrationTests(unittest.TestCase):
     def test_uncalibrated_and_independent_examples_pass(self):
         self.lead["appraisals"] = [APPRAISAL]
         other_appraisal = dict(APPRAISAL, lead="HH-002", rationale="The spelling variants need a second annotator.")
-        self.other["leads"]["HH-002"] = dict(id="HH-002", version=1, appraisals=[other_appraisal])
+        foreign = self.source(b"Independent spelling sample", project=self.other)
+        self.other["leads"]["HH-002"] = dict(id="HH-002", version=1, status="open",
+                                              sources=[foreign], appraisals=[other_appraisal])
+        self.source(b"Independent spelling sample", uri=self.other["sources"][foreign]["uri"],
+                    shared_from=f"P002/{foreign}")
         external = self.example()
         internal = self.example(
             json.dumps(other_appraisal).encode(),
@@ -94,6 +98,122 @@ class CalibrationTests(unittest.TestCase):
                 sid = self.example(reference={"lead": lid, "version": 1})
                 with self.assertRaisesRegex(ValueError, "待评线索"):
                     self.check(sid)
+
+    def resolve(self, lid="HH-002", version=1):
+        return calibration.internal_reference_source_ids(
+            self.snapshot(), self.project, dict(lead=lid, version=version), store=self.store)
+
+    def add_reference(self, *sources, lid="HH-002", **kwargs):
+        member = dict(id=lid, sources=list(sources), version=1, status="open", **kwargs)
+        self.project["leads"][lid] = member
+        return member
+
+    def test_implicit_reference_ids_and_invalid_addresses(self):
+        root = self.source(b"Unrelated spelling records")
+        self.add_reference(root)
+        self.assertEqual(self.resolve("practice/example-01"), [])
+        for lid in ("HH-002", "hh-002", "P001/HH-002", "p001/hh-002"):
+            with self.subTest(lid=lid):
+                self.assertEqual(self.resolve(lid), [root])
+        for lid in ("P002/HH-002", "P999/HH-002", "HH-999", "P001/HH-999",
+                    "HH-002/v1", "P001//HH-002", "unknown/HH-002"):
+            with self.subTest(lid=lid), self.assertRaises(ValueError):
+                self.resolve(lid)
+        with self.assertRaisesRegex(ValueError, "版本"):
+            self.resolve(version=2)
+
+    def test_legacy_omitted_parents_and_later_merge(self):
+        root = self.source(b"Independent comparison rows")
+        ref = self.add_reference(root)
+        sid = self.example(reference=dict(lead="P001/HH-002", version=1))
+        self.assertIsNone(self.check(sid))
+        other = self.add_reference("S001", lid="HH-003", merged_into=ref["id"])
+        self.assertEqual(self.resolve(), ["S001", root])
+        for lid in ("HH-002", "P001/HH-003"):
+            with self.subTest(lid=lid), self.assertRaisesRegex(ValueError, "同源材料"):
+                self.check(self.example(lid.encode(), lid.lower().encode(),
+                                        reference=dict(lead=lid, version=1)))
+        del other["merged_into"]
+        self.assertIsNone(self.check(sid))
+        ref["status"] = "invalid"
+        with self.assertRaisesRegex(ValueError, "失效"):
+            self.check(sid)
+        ref["status"] = "open"
+        self.project["sources"][root]["status"] = "withdrawn"
+        with self.assertRaisesRegex(ValueError, "失效"):
+            self.check(sid)
+
+    def test_omitted_reference_discovered_on_alias_and_shared_upstream(self):
+        ref = self.add_reference(self.source(b"Independent rows"))
+        example = self.example(raw=b"Copy with no parents")
+        self.assertIsNone(self.check(example))
+        self.example(raw=b" Copy with no parents ", view=b"Alternative view",
+                     reference=dict(lead="HH-002", version=1))
+        self.assertIsNone(self.check(example))
+        # The reference's bytes were registered again with the common parent.
+        self.source(b"Independent rows", parents=["S001"])
+        with self.assertRaisesRegex(ValueError, "同源材料"):
+            self.check(example)
+        ref["version"] = 2
+        with self.assertRaisesRegex(ValueError, "版本"):
+            self.check(example)
+
+    def test_target_alias_with_omitted_reference_parents(self):
+        self.add_reference(self.source(b"Spelling observations"))
+        self.example(raw=b"Original measurement table", reference=dict(lead="HH-002", version=1))
+        sid = self.example(raw=b"Separate original", view=b"Separate anonymous text",
+                           reference=dict(lead="HH-002", version=1))
+        with self.assertRaisesRegex(ValueError, "同源材料"):
+            self.check(sid)
+
+    def test_unrelated_failed_receipt_is_not_a_dependency(self):
+        self.other["tasks"]["T0001"] = dict(role="mock-grader", lead="HH-003",
+                                            status="failed", receipt="0" * 64)
+        self.add_reference(self.source(b"Spelling observations"))
+        self.assertIsNone(self.check(self.example(reference=dict(lead="HH-002", version=1))))
+
+    def test_embedded_human_appraisal_must_agree_even_without_saved_text(self):
+        ref = self.add_reference(self.source(b"Spelling records"))
+        ref["version"] = 2
+        for lid, version in (("HH-002", 1), ("HH-999", 2), ("P002/HH-002", 2)):
+            with self.subTest(lid=lid, version=version):
+                appraisal = dict(APPRAISAL, lead=lid, version=version, rationale=f"New text {lid}")
+                sid = self.example(json.dumps({"case": appraisal}).encode(), lid.encode(),
+                                   reference=dict(lead="HH-002", version=2))
+                with self.assertRaisesRegex(ValueError, "人工评价"):
+                    self.check(sid)
+
+    def test_archived_grades_and_reference_history(self):
+        root = self.source(b"Independent comparison")
+        archived = dict(ANSWER, task="T0001", score=3, calibration=None)
+        self.lead["history"] = [dict(version=1, grades=[archived], sources=["S001"])]
+        ref = self.add_reference(root)
+        sid = self.example(reference=dict(lead="HH-002", version=1))
+        self.assertIsNone(self.check(sid))
+        with self.assertRaisesRegex(ValueError, "已有工作记录"):
+            self.check(self.example(json.dumps(archived, indent=4).encode(), b"Masked old grade",
+                                    reference=dict(lead="HH-002", version=1)))
+        ref.update(version=2, history=[dict(version=1, sources=["S001"])])
+        with self.assertRaisesRegex(ValueError, "版本"):
+            self.check(sid)
+        self.assertEqual(self.resolve(version=2), [root])
+        with self.assertRaisesRegex(ValueError, "同源材料"):
+            self.check(self.example(b"Revision", b"Revised example", reference=dict(lead="HH-002", version=2)))
+
+    def test_implicit_reference_cycle_and_unrelated_changes(self):
+        first = self.example(reference=dict(lead="HH-002", version=1))
+        second = self.example(b"Other original", b"Other view", reference=dict(lead="HH-003", version=1))
+        ref = self.add_reference(second)
+        self.add_reference(first, lid="HH-003")
+        with self.assertRaisesRegex(ValueError, "循环"):
+            self.check(first)
+        root = self.source(b"Unrelated comparison")
+        ref.update(sources=[root], dependencies=[first])
+        self.project["leads"]["HH-003"]["status"] = "invalid"
+        self.assertIsNone(self.check(first))
+        (self.store.path / "blobs" / self.project["sources"][root]["raw"]).unlink()
+        with self.assertRaisesRegex(ValueError, "档案"):
+            self.check(first)
 
     def test_appraisal_copies_in_raw_view_and_embedded_json(self):
         self.lead["history"] = [dict(version=1, sources=self.lead["sources"], appraisals=[APPRAISAL])]
