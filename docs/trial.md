@@ -55,3 +55,7 @@ python3 -B tools/trial/verify.py "$TRIAL_INPUT" "$TRIAL_VIEW" "$TRIAL_CSV"
 ```sh
 python3 -B tools/trial/audit.py --home "$TRIAL_ARCHIVE"
 ```
+
+## 来源定位更正
+
+首轮材料登记把许可位置写作 README / License。固定版本的授权文本实际位于 [LICENSE](https://github.com/nyu-mll/BBQ/blob/bea11bd97d79217245b5871acd247b9d6eb24598/LICENSE)，许可名称为 Attribution 4.0 International。历史材料如实保留原登记，此处更正定位。此次记录未保存选材前的全部候选清单及排除理由，不能用来认证系统的完整自主选材过程。

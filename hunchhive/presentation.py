@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from datetime import datetime, timezone
-import json
 import statistics
 import tempfile
 
 from .catalog import render_catalog
 from . import evidence, rights, selection
 from .engine import PRESENTABLE, _ids, _use, active, blockers, field, projects, usage
+from .precision import browser_copy
 from .store import dumps, now, require
 
 
@@ -83,7 +83,8 @@ def snapshot(store):
                     "budget": p["budget"], "validation": p["validation"], "usage": usage(p), "tasks": tasks, "messages": msgs,
                     "sources": sources, "events": p["events"], "allocations": p.get("allocations", []),
                     "leads": [_lead(v) for v in sorted(p["leads"].values(), key=_sort)]})
-    return {"updated_at": max((p["updated_at"] for p in states), default=now()), "projects": out}
+    return {"updated_at": max((p["updated_at"] for p in states), default=now()),
+            "projects": browser_copy(out)}
 
 
 def brief(p):
@@ -128,6 +129,10 @@ def publishable(store, p):
         require(not blockers(l), "线索需要重新核查")
         require(not any(t["lead"] == l["id"] for t in active(p)), "仍有未结束的复核")
         evidence.require_sources(l["card"], l["sources"], p["sources"])
+        with store.transaction(False) as db:
+            index = rights.Index(db)
+            index.verify_inputs(p["id"], _ids(l), send=True, store=store)
+            rights.validate_opinions(store, index, p, l)
         for sid in _ids(l):
             s = _use(p, sid)
             store.load(s["raw"])
@@ -157,7 +162,7 @@ def export(store, pid, path, mode, *, history=(), originals=None):
     for task in p["tasks"].values():
         for key in ("owner", "pid", "manager"):
             task.pop(key, None)
-    (path / "record.json").write_text(json.dumps(p, ensure_ascii=False, indent=2), encoding="utf-8")
+    (path / "record.json").write_text(dumps(p), encoding="utf-8")
     notes = ["# " + p["id"], "", p["question"], "", f"记录截至 {p['updated_at']}", "", "## 线索"]
     for l in p["leads"].values():
         notes.extend(["", f"### {l['id']} · {l['title']} · v{l['version']} · {l['status']}", "", l["claim"], ""])
@@ -190,8 +195,8 @@ def _export_catalog(store, pid, path, history, originals):
             for lead in current["leads"].values():
                 if lead["status"] in PRESENTABLE and not lead.get("merged_into"):
                     evidence.require_sources(lead["card"], lead["sources"], current["sources"])
-                    index.verify_inputs(pid, _ids(lead), send=True)
-                    rights.validate_measurements(store, pid, lead, index)
+                    index.verify_inputs(pid, _ids(lead), send=True, store=store)
+                    rights.validate_opinions(store, index, current, lead)
                     for sid in _ids(lead):
                         src = _use(current, sid)
                         index.check(pid, src)

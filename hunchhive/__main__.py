@@ -1,7 +1,6 @@
 """The operator interface. All write operations are local and explicit."""
 from __future__ import annotations
 import argparse
-import json
 import math
 import os
 from pathlib import Path
@@ -13,6 +12,7 @@ import tempfile
 from . import __version__, controls, dispatch, external, presentation, roles, selection
 from .catalog import render_catalog, validate_card
 from .engine import Hive, projects
+from .precision import decimal, loads
 from .resources import assess
 from .store import dumps, require, schema
 
@@ -27,7 +27,7 @@ def _pairs(pairs):
 
 def read(path):
     text = sys.stdin.read() if str(path) == "-" else Path(path).read_text(encoding="utf-8")
-    data = json.loads(text, object_pairs_hook=_pairs)
+    data = loads(text, object_pairs_hook=_pairs)
     dumps(data).encode()
     return data
 
@@ -211,7 +211,7 @@ def execute(a):
     if c == "reserve":
         return controls.reserve(store, pid, read(a.spec))
     if c == "release":
-        return controls.release(store, pid, a.job, float(a.hours), a.receipt)
+        return controls.release(store, pid, a.job, decimal(a.hours), a.receipt)
     if c == "external-preview":
         return controls.preview(store, pid, a.lead, a.version, a.provider, manual=a.manual)
     if c == "external-confirm":

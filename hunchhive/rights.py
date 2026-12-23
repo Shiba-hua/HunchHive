@@ -133,7 +133,7 @@ class Index:
                 grant.get("scope") == _scope(grant.get("project"), item) and
                 (grant["project"] == pid or item["access"] == "public")), "材料受限，须有新的明确授权")
 
-    def verify_inputs(self, pid, ids, *, send=False):
+    def verify_inputs(self, pid, ids, *, send=False, store=None):
         """Rebuild the effective authority for every root and parent at the time of use."""
         seen, pending = set(), set(ids)
         while pending:
@@ -147,7 +147,26 @@ class Index:
             require(not send or item["access"] in {"public", "authorized"}, f"{sid} 只可在本地使用")
             self.check(pid, item)
             pending.update(item.get("parents", ()))
+        if store is not None:
+            self.check_snapshots(store, pid, seen, send=send)
         return seen
+
+    def check_snapshots(self, store, pid, keys, *, send=False):
+        """Check only this dependency closure, including every explicit parent."""
+        checked = set()
+        for sid in sorted(keys):
+            item = self.items[sid]
+            for field in ("raw", "view"):
+                key = item[field]
+                if key not in checked:
+                    try:
+                        store.load(key)
+                    except (OSError, ValueError) as exc:
+                        raise ValueError(f"{sid} 的 {field} 档案缺失或已改变 · {key[:12]}") from exc
+                    checked.add(key)
+            if (item.get("masked") and item["kind"] in ORIGINAL and
+                    not item.get("parents") and (send or item["access"] != "local")):
+                require_direct(store, {"id":pid}, item, index=self)
 
     def check_tool(self, item):
         if item["kind"] != "tool-output":
@@ -240,13 +259,14 @@ def _workflow_hashes(projects):
                     yield digest(measure)
 
 
-def require_direct(store, p, src):
+def require_direct(store, p, src, *, index=None):
     """Validate the exact registered observer input. Raises ValueError on refusal."""
     require(src.get("kind") in ORIGINAL and not src.get("parents") and src.get("masked") is True and
             src["raw"] != src["view"], "直接初读只接收独立原始记录的匿名观察材料")
     string(src.get("transformation"), "匿名观察材料的制备说明")
-    with store.transaction(False) as db:
-        index = Index(db)
+    if index is None:
+        with store.transaction(False) as db:
+            index = Index(db)
     pid, sid = p["id"], src["id"]
     require(index.owner.get(sid) == pid and index.items[sid] == src and src["status"] == "active"
             and src["access"] in {"public", "authorized"}, "直接初读材料未获准或已失效")
@@ -395,3 +415,57 @@ def quarantine_changed_tools(store, db, added):
         _apply(store, db, index, affected, affected, "blocked",
                "新材料改变了工具输入或对照的独立性，须重新核查")
     return sorted(affected)
+
+
+def suspend_conflicting_readings(store, db, added):
+    """Revoke stale observations when another entry reveals an identity collision.
+
+    The raw bytes and receipts survive. A clean re-registration and reading
+    can support a new version without restoring the disputed opinion.
+    """
+    from .engine import _invalidate
+    index = Index(db)
+    disputed = set()
+    for sid in index.related(added):
+        item = index.items[sid]
+        if (sid == added["id"] or item["status"] != "active" or not item["masked"]
+                or item["kind"] not in ORIGINAL or item.get("parents") or item["access"] == "local"):
+            continue
+        try:
+            require_direct(store, {"id":index.owner[sid]}, item, index=index)
+        except (OSError, ValueError):
+            disputed.add(sid)
+    if not disputed:
+        return []
+    reason = "后登记的材料与匿名初读资格冲突，旧意见暂停采用"
+    for p in index.projects:
+        ids = disputed.intersection(p["sources"])
+        if not ids:
+            continue
+        for sid in ids:
+            p["sources"][sid].update(status="unknown", reason=reason, dispute=added["id"])
+        _invalidate(p, ids, reason)
+        store.save(db, p, "disputed", " ".join(sorted(ids)) + " · " + reason)
+    return sorted(disputed)
+
+
+
+def validate_opinions(store, index, project, lead):
+    """Use one gate at qualification, re-endorsement, preflight and final publication."""
+    from .calibration import validate
+    validate_measurements(store, project["id"], lead, index)
+    for grade in lead.get("grades", []):
+        tid = grade["task"]
+        task = project["tasks"].get(tid)
+        require(task and task["status"] == "complete" and task["valid"] and task["lead"] == lead["id"]
+                and task["version"] == lead["version"] and task["role"] == "mock-grader",
+                "盲评须来自本版本的有效独立回执")
+        key = grade.get("calibration")
+        require(key == task["job"].get("calibration"), "校准材料与实际派工不符")
+        if key is None:
+            continue
+        source = project["sources"].get(key)
+        require(source and source.get("reference") and
+                source["reference"] == grade.get("reference") == task.get("calibration_reference"),
+                "旧评分缺少可验证的独立校准来源或版本")
+        validate(store, index, project, lead, source, exclude_task=tid)

@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
-from . import evidence, rights, roles
+from . import calibration, evidence, rights, roles
 from .engine import (PRESENTABLE, ACTIVE, _log_blob, _use, active, distinct,
                      elapsed, field, projects, usage)
 from .store import digest, dumps, now, require, schema, seconds, sha, string
@@ -29,8 +29,10 @@ def packet(store, p, job):
     text, ids = _assemble(store, p, job)
     with store.transaction(False) as db:
         index = rights.Index(db)
-        index.verify_inputs(p["id"], ids, send=True)
+        index.verify_inputs(p["id"], ids, send=True, store=store)
         require(all(index.items[key] == p["sources"][key] for key in ids), "组包期间材料版本已改变")
+        if job.get("calibration"):
+            calibration.validate(store, index, p, p["leads"][job["lead"]], p["sources"][job["calibration"]])
     return text, ids
 
 
@@ -226,7 +228,7 @@ def _review(lead, t, answer):
     lead["dependencies"] = sorted(set(lead["dependencies"]) | set(t["sources"]))
     if role == "mock-grader":
         grade = dict(score=max(answer["scientific"], answer["technical"]), **answer,
-                     calibration=t["job"].get("calibration"), task=t["id"])
+                     calibration=t["job"].get("calibration"), reference=t.get("calibration_reference"), task=t["id"])
         lead["grades"].append(grade)
     if lead["status"] in PRESENTABLE:
         lead.update(status="open", reason="新增核查意见，待重新审议")
@@ -257,7 +259,11 @@ def _finish(store, pid, tid, token, result):
                 require(not t["job"].get("require_identity") or result.get("actual_model") is not None,
                         "这项工作要求核实模型，回执未提供实际型号")
                 permissions = rights.Index(db)
-                permissions.verify_inputs(pid, t["sources"], send=True)
+                permissions.verify_inputs(pid, t["sources"], send=True, store=store)
+                if t["job"].get("calibration"):
+                    src = p["sources"][t["job"]["calibration"]]
+                    calibration.validate(store, permissions, p, lead, src, exclude_task=tid)
+                    t["calibration_reference"] = src["reference"]
                 papers = [s for s in t["sources"] if _use(p, s)["kind"] == "paper"]
                 answer = roles.validate(t["role"], result["result"], t["sources"])
                 if t["role"] == "librarian" and answer["novelty"] != "unknown":

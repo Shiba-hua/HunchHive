@@ -430,3 +430,121 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dispatch.run(self.hive,self.pid,job)
         self.no_live.assert_not_called()
+
+    def test_missing_or_corrupt_transitive_inputs_prevent_delivery(self):
+        parent = self.hive.source(self.pid,dict(name="base",uri="urn:fixture:root",
+            license="test",version="1",verification="fixture",access="public",
+            kind="record",status="active",transformation="public projection"),
+            b"archived input",view=b"selected input")["id"]
+        child = self.hive.source(self.pid,dict(name="derived",uri="urn:fixture:derived",
+            license="test",version="1",verification="fixture",access="public",
+            kind="analysis",status="active",parents=[parent]),b"initial analysis")["id"]
+        # The direct parent below is intact. The raw row is two hops away.
+        source = self.hive.source(self.pid,dict(name="extract",uri="https://example.invalid/analysis",
+            license="test",version="1",verification="fixture",access="public",
+            kind="analysis",status="active",parents=[child]),b"analysis excerpt")["id"]
+        spec=self.spec()
+        spec["card"]["data"][0]["url"]="https://example.invalid/analysis"
+        spec["evidence"][0].update(source=source,text="A qualitative contrast.",kind="qualitative")
+        spec["card"]["evidence"][0]["body"]=["A qualitative contrast."]
+        spec.pop("measurements")
+        self.hive.propose(self.pid,spec)
+        self.other_reviews()
+        job=dict(role="revisit",model="fixture",sources=[source])
+        p=self.hive.get(self.pid)
+        blobs=self.hive.path/"blobs"
+        original=blobs/p["sources"][parent]["raw"]
+        view=blobs/p["sources"][parent]["view"]
+        saved,seen=original.read_bytes(),view.read_bytes()
+        original.write_bytes(b"altered")
+        with self.assertRaisesRegex(ValueError,parent):
+            dispatch.preview(self.hive,self.pid,job)
+        with self.assertRaisesRegex(ValueError,parent):
+            self.nominate()
+        original.write_bytes(saved)
+        self.nominate()
+        view.unlink()
+        with self.assertRaisesRegex(ValueError,parent):
+            presentation.export(self.hive,self.pid,self.d/"bad","catalog")
+        self.assertFalse((self.d/"bad").exists())
+        view.write_bytes(seen)
+        # Unrelated data is outside the active selection closure.
+        unrelated=blobs/p["sources"]["S001"]["raw"]
+        saved_unrelated=unrelated.read_bytes()
+        try:
+            unrelated.write_bytes(b"not used")
+            self.assertTrue(presentation.export(self.hive,self.pid,self.d/"clean","catalog").exists())
+        finally:
+            unrelated.write_bytes(saved_unrelated)
+
+    def test_prior_direct_observation_is_suspended_on_identity_conflict(self):
+        def register(kind,uri,data,view=None):
+            meta=dict(kind=kind,uri="urn:test:"+uri,license="test",version="1",
+                      name=uri,access="public",status="active",verification="fixture")
+            if view:
+                meta.update(transformation="mapping")
+            return self.hive.source(self.pid,meta,data,masked=view is not None,view=view)["id"]
+        answer=dict(summary="An observation",observations=[dict(text="An observation",locator="a",interest=2)])
+        def submit(rawdata,alias,timing):
+            sid=register("raw","record"+timing,rawdata,alias)
+            job=dict(role="observer",model="test",sources=[sid])
+            def invoke(*a,**k):
+                if timing=="before":
+                    register("analysis","conflict"+timing,alias)
+                return dict(result=answer,status="complete",requested_model="test",thread=timing,usage={})
+            result=dispatch.run(self.hive,self.pid,job,invoke=invoke)
+            task=result["id"]
+            state=self.hive.get(self.pid)
+            ta=state["tasks"][task]
+            self.assertIn("receipt",ta)
+            if timing=="after":
+                self.assertEqual(result["status"],"complete")
+                self.assertTrue(ta["valid"])
+                self.hive.post(self.pid,answer["summary"],task=task)
+                lead = dict(self.spec(),origin=[task])
+                self.hive.propose(self.pid,lead)
+                register("analysis","conflict"+timing,alias)
+                self.assertEqual(self.lead()["status"],"invalid")
+                self.assertFalse(self.hive.get(self.pid)["messages"][0]["valid"])
+            else:
+                self.assertNotEqual(result["status"],"complete")
+            p=self.hive.get(self.pid)
+            self.assertFalse(p["tasks"][task]["valid"])
+            self.assertEqual(self.hive.load(ta["receipt"]),self.hive.load(p["tasks"][task]["receipt"]))
+            with self.assertRaises(ValueError):
+                dispatch.preview(self.hive,self.pid,job)
+            with self.assertRaises(ValueError):
+                dispatch.preview(self.hive,self.pid,dict(role="captain",model="test",parents=[task]))
+            with self.assertRaises(ValueError):
+                self.hive.propose(self.pid,dict(self.spec(),origin=[task]))
+            self.hive.verify()
+        submit(b"raw-1",b"input-1","before")
+        submit(b"raw-2",b"input-2","after")
+
+
+    def test_calibration_cannot_recite_this_submission_through_the_cli_worker(self):
+        from hunchhive import selection
+        self.hive.propose(self.pid,self.spec())
+        record=selection.appraise(self.hive,self.pid,"HH-001",1,
+            dict(independent=True,scientific=5,technical=4,probability=.77,
+                 rationale="Earlier evaluation of this submission."),human=True)
+        def example(raw,view,n):
+            return self.hive.source(self.pid,dict(kind="human-calibration",uri="urn:test:"+n,license="test",
+                reference=dict(lead="other/"+n,version=1),version="c1",name=n,access="public",
+                status="active",verification="synthetic",transformation="fixture"),
+                raw,masked=True,view=view)["id"]
+        job=dict(model="test",role="mock-grader",lead="HH-001",version=1)
+        own=example(json.dumps(record).encode(),record["rationale"].encode(),"old")
+        with self.assertRaisesRegex(ValueError,"校准"):
+            dispatch.preview(self.hive,self.pid,dict(job,calibration=own))
+        first=self.task("mock-grader",dict(technical=4,scientific=3,probability=.6))
+        grade=example(json.dumps(self.lead()["grades"][0]).encode(),
+                      json.dumps(first["answer"],indent=2).encode(),"answer")
+        with self.assertRaisesRegex(ValueError,"校准"):
+            dispatch.run(self.hive,self.pid,dict(job,calibration=grade))
+        unrelated=example(b"Separately graded material",b"Example with its own context.","clean")
+        ok=self.task("mock-grader",dict(technical=3,scientific=2,probability=.4),calibration=unrelated)
+        self.assertEqual(ok["status"],"complete")
+        self.assertEqual(len(self.lead()["grades"]),2)
+        self.assertEqual(self.lead()["grades"][1]["reference"]["lead"],"other/clean")
+        self.no_live.assert_not_called()

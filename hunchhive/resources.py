@@ -3,29 +3,25 @@
 from fractions import Fraction
 import math
 
+from .precision import finite, number
+
 _KEYS = {"gpus", "gpu_hours", "hours", "assets"}
 _NUMBERS = ("gpus", "gpu_hours", "hours")
 
 
-def _number(value: int | float) -> Fraction:
-    # 保留十进制输入的含义，避免乘法溢出。
-    return Fraction(str(value))
-
-
-def _exceeds(a: Fraction, b: Fraction) -> bool:
-    # Never waive an excess on an integral boundary, even for very large integers.
-    if a <= b:
+def _exceeds(a, b, *, factor=1) -> bool:
+    left, right = number(a), factor * number(b)
+    if left <= right:
         return False
-    if a.denominator == 1 or b.denominator == 1:
+    # Only Python float callers may have rounded an arithmetic expression.
+    if (type(a) is not float or type(b) is not float
+            or left.denominator == 1 or right.denominator == 1):
         return True
-    # Only non-integral binary-float arithmetic (e.g. 0.1 + 0.2) may round
-    # to an immediately adjacent value. Bound this by one representable step,
-    # not a relative tolerance that grows to multiple whole hours.
     try:
-        step = min(math.ulp(float(a)), math.ulp(float(b)))
+        step = min(math.ulp(a), math.ulp(float(right)))
     except OverflowError:
         return True
-    return a - b > Fraction.from_float(step)
+    return left - right > Fraction.from_float(step)
 
 
 def _validate_fields(values: dict, allowed: set[str], label: str) -> None:
@@ -40,8 +36,7 @@ def _validate_fields(values: dict, allowed: set[str], label: str) -> None:
         if key == "gpus":
             valid = type(value) is int and value >= 0
         else:
-            valid = (type(value) in (int, float) and value >= 0
-                     and (type(value) is int or math.isfinite(value)))
+            valid = finite(value) and value >= 0
         if not valid:
             raise ValueError(f"{label}的 {key} 必须是非负有限"
                              + ("整数" if key == "gpus" else "数值"))
@@ -70,7 +65,7 @@ def _validate_option(option: dict) -> None:
     if h is not None and (g == 0 or t == 0) and h > 0:
         raise ValueError("零卡数或零时长不能消耗正卡时")
     if all(v is not None for v in (g, h, t)):
-        if _exceeds(_number(h), _number(g) * _number(t)):
+        if _exceeds(h, t, factor=g):
             raise ValueError("方案卡时超过卡数与时长的乘积")
 
 
@@ -102,18 +97,20 @@ def assess(limits: dict, options: list[dict] | None) -> dict:
                 if need != 0:
                     missing.append(f"可用{labels[key]}")
             elif (need > limit if key == "gpus" else
-                  _exceeds(_number(need), _number(limit))):
+                  _exceeds(need, limit)):
                 failures.append(f"{labels[key]}超出预算")
         # 即使某项需求未知，已知的卡数和时间上界也可能排除该方案。
         capacity = []
         for key in ("gpus", "hours"):
             bounds = [v for v in (option.get(key), limits.get(key)) if v is not None]
-            capacity.append(_number(min(bounds)) if bounds else None)
+            capacity.append(min(bounds, key=number) if bounds else None)
         gpu_hours = option.get("gpu_hours")
         # Zero cards or zero time bounds capacity by zero even when the other bound is absent.
-        ceiling = (Fraction(0) if 0 in capacity else
-                   capacity[0] * capacity[1] if None not in capacity else None)
-        if gpu_hours is not None and ceiling is not None and _exceeds(_number(gpu_hours), ceiling):
+        cards, hours = capacity
+        if gpu_hours is not None and (
+            (0 in capacity and gpu_hours > 0)
+            or (None not in capacity and _exceeds(gpu_hours, hours, factor=cards))
+        ):
             failures.append("可用卡数与时长不足以完成所需卡时")
         need_assets, available = option.get("assets"), limits.get("assets")
         if need_assets is None:
@@ -141,14 +138,18 @@ def assess(limits: dict, options: list[dict] | None) -> dict:
 
 def reserved_hours(job):
     """The source of truth is the number of devices and duration, not display precision."""
-    return job["gpus"] * _number(job["minutes"]) / 60
+    return job["gpus"] * number(job["minutes"]) / 60
 
 
 def actual_hours(job):
     value = job["actual"]
-    reservation = reserved_hours(job)
-    # A user may settle using the exact display of a recurring fraction of an hour.
-    return reservation if value == float(reservation) else _number(value)
+    # Preserve the Python API's recurring-fraction display round trip. CLI
+    # settlements always state the actual decimal amount, even one digit over.
+    if type(value) is float:
+        reservation = reserved_hours(job)
+        if reservation.denominator % 3 == 0 and value == float(reservation):
+            return reservation
+    return number(value)
 
 
 def charged(p, *, count_pending=False):
@@ -165,4 +166,4 @@ def within_allowance(p, request=None):
     total = charged(p, count_pending=True)
     if request is not None:
         total += reserved_hours(request)
-    return total <= _number(p["budget"]["max_gpu_hours"])
+    return total <= number(p["budget"]["max_gpu_hours"])

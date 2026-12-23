@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import sqlite3
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .precision import dumps, loads
 
 
 def now():
@@ -19,8 +20,8 @@ def seconds(start, end):
     return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
 
 
-def dumps(obj):
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
+def load_record(text):
+    return loads(text, stored=True)
 
 
 def sha(data):
@@ -88,7 +89,7 @@ class Store:
     def read(db, project):
         row = db.execute("SELECT data FROM projects WHERE id=?", (project,)).fetchone()
         require(row, "找不到研究委托")
-        return json.loads(row[0])
+        return load_record(row[0])
 
     def get(self, project):
         with self.transaction(False) as db:
@@ -143,13 +144,13 @@ class Store:
         last, states, count = None, {}, 0
         with self.transaction(False) as db:
             for pid, raw, key in db.execute("SELECT project,entry,hash FROM journal ORDER BY seq"):
-                obj = json.loads(raw)
+                obj = load_record(raw)
                 require(obj["project"] == pid and obj["previous"] == last and digest(obj) == key,
                         "事件链不完整")
                 last, states[pid] = key, obj["state"]
                 count += 1
             for pid, raw in db.execute("SELECT id,data FROM projects"):
-                p = json.loads(raw)
+                p = load_record(raw)
                 require(digest(p) == states.pop(pid, None), "项目与记录不一致")
                 for key in p["blobs"]:
                     self.load(key)

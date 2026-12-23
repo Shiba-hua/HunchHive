@@ -1,8 +1,6 @@
 """Local research ledger. Keep all cross-project mutations in one SQLite transaction."""
 from __future__ import annotations
 
-import json
-import math
 import os
 import re
 from copy import deepcopy
@@ -11,7 +9,8 @@ from urllib.parse import urlsplit
 from . import evidence, rights, selection
 from .catalog import validate_card
 from .resources import assess, validate_limits, charged, within_allowance
-from .store import Store, digest, dumps, now, require, schema, seconds, string
+from .precision import finite
+from .store import Store, digest, dumps, load_record, now, require, schema, seconds, string
 
 ACTIVE = {"running", "stopping", "interrupted"}
 INVALID = {"retracted", "withdrawn", "superseded", "blocked"}
@@ -19,12 +18,12 @@ PRESENTABLE = {"candidate", "endorsed", "finding"}
 CHECKS = {"librarian", "peer-reviewer"}
 ACCESS = {"public", "authorized", "local"}
 SOURCE_FIELDS = "name uri version license verification access status kind"
-SOURCE_OPTIONAL = "parents transformation check benchmark code digest"
+SOURCE_OPTIONAL = "parents transformation check benchmark code digest reference"
 # No data path, user name, or domain-specific string is part of a default research prompt.
 
 
 def projects(db):
-    return [json.loads(r[0]) for r in db.execute("SELECT data FROM projects ORDER BY id")]
+    return [load_record(r[0]) for r in db.execute("SELECT data FROM projects ORDER BY id")]
 
 
 def allocate(db, field, prefix):
@@ -71,7 +70,7 @@ def valid_budget(b):
     require(type(b["max_calls"]) is int and b["max_calls"] > 0, "调查调用数须为正整数")
     for key in ("max_minutes", "max_gpu_hours"):
         x = b.get(key, 0)
-        require(type(x) in (int, float) and math.isfinite(x) and x >= 0, f"{key} 无效")
+        require(finite(x) and x >= 0, f"{key} 无效")
     require(b["max_minutes"] > 0, "调查时长须大于零")
     g = b.get("max_gpus", 0)
     require(type(g) is int and g >= 0 and (g or not b.get("max_gpu_hours")), "调查卡数无效")
@@ -199,6 +198,10 @@ class Hive(Store):
         for key in SOURCE_FIELDS.split():
             string(meta[key], key)
         _url(meta["uri"])
+        if "reference" in meta:
+            from .calibration import validate_reference
+            require(meta["kind"] == "human-calibration", "校准参考项仅用于人工校准材料")
+            validate_reference(meta["reference"])
         require(meta["access"] in ACCESS and meta["status"] in {"active", "unknown"} | INVALID,
                 "请核对权限和核查状态")
         require(isinstance(raw, bytes) and raw, "需要实际使用的材料快照")
@@ -214,7 +217,7 @@ class Hive(Store):
             require(p["status"] != "closed" or meta["status"] in INVALID, "项目已结束")
             index = rights.Index(db)
             parents = distinct(meta.get("parents", []))
-            index.verify_inputs(pid, parents)
+            index.verify_inputs(pid, parents, store=self)
             for parent in parents:
                 src = _use(p, parent)
                 index.check(pid, src)
@@ -247,6 +250,9 @@ class Hive(Store):
                 quarantined = rights.quarantine_changed_tools(self, db, item)
                 if quarantined:
                     result["blocked_tools"] = quarantined
+                disputed = rights.suspend_conflicting_readings(self, db, item)
+                if disputed:
+                    result["suspended"] = disputed
             return result
 
     def invalidate(self, pid, sid, status, reason):
@@ -292,7 +298,7 @@ class Hive(Store):
                 refs.append(sid)
             if spec["options"]:
                 string(spec.get("rationale"), "资源估算与可检验范围的依据")
-            rights.Index(db).verify_inputs(pid, refs)
+            rights.Index(db).verify_inputs(pid, refs, store=self)
             estimate = assess(p["validation"], spec["options"])
             history, ver = [], 1
             if lid is not None:
@@ -352,7 +358,7 @@ class Hive(Store):
                 ids.update(_ids(lead))
             for k in ids:
                 _use(p, k)
-            rights.Index(db).verify_inputs(pid, ids)
+            rights.Index(db).verify_inputs(pid, ids, store=self)
             mid = f"M{1+len(p['messages']):03d}"
             msg = dict(id=mid, author=author, body=string(body), lead=lid, reply=reply, at=now(),
                        version=lead["version"] if lead else None, sources=sorted(ids), valid=True)
@@ -369,6 +375,7 @@ class Hive(Store):
             src, dst = self.read(db, pid), self.read(db, target)
             require(dst["status"] == "running", "接收方未在调查")
             index = Index(db)
+            index.verify_inputs(pid, [sid], store=self)
             mapping = {}
             start = int(allocate(db, "sources", "S")[1:])
             def visit(key):
@@ -445,8 +452,8 @@ class Hive(Store):
                 require(not any(t["lead"] == lid for t in active(p)), "核查尚未完成")
                 from . import rights
                 index = rights.Index(db)
-                index.verify_inputs(pid, _ids(lead), send=True)
-                rights.validate_measurements(self, pid, lead, index)
+                index.verify_inputs(pid, _ids(lead), send=True, store=self)
+                rights.validate_opinions(self, index, p, lead)
                 if lead["card"]:
                     evidence.require_sources(lead["card"], lead["sources"], p["sources"])
                 require(not blockers(lead), " · ".join(blockers(lead)))

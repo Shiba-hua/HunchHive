@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import math
+from decimal import Decimal
 import os
 import secrets
 import time
 
 from . import external, resources
+from .precision import display, finite, number
 from .rights import Index
 from .dispatch import _preflight
 from .engine import ACTIVE, PRESENTABLE, _ids, _log_blob, _use, active, elapsed, field
@@ -21,42 +22,43 @@ def reserve(store, pid, spec):
     for k in ("purpose", "permission"):
         string(spec[k], k)
     gpus, duration = spec["gpus"], spec["minutes"]
-    require(type(gpus) is int and gpus >= 0 and type(duration) in (float, int)
-            and math.isfinite(duration) and duration > 0, "卡数和时限无效")
+    require(type(gpus) is int and gpus >= 0 and finite(duration) and duration > 0, "卡数和时限无效")
     require(isinstance(spec["sources"], list) and spec["sources"], "请登记实验所用的材料")
     with store.transaction() as db:
         p = store.read(db, pid)
         require(p["status"] == "running", "新工作需要处于运行中的委托")
         for sid in spec["sources"]:
             _use(p, sid)
-        Index(db).verify_inputs(pid, spec["sources"])
+        Index(db).verify_inputs(pid, spec["sources"], store=store)
         allocations = p.setdefault("allocations", [])
         current = [j for j in allocations if not j.get("closed_at")]
         b = p["budget"]
-        require(elapsed(p) + 60*duration <= 60*b["max_minutes"], "调查剩余时间不足")
+        require(number(elapsed(p)) + 60*number(duration) <= 60*number(b["max_minutes"]), "调查剩余时间不足")
         require(sum(j["gpus"] for j in current)+gpus <= b["max_gpus"], "超出调查卡数上限")
         require(resources.within_allowance(p, spec), "超出调查卡时上限")
         job = dict(**spec, id=f"J{len(allocations)+1:03d}", registered=now(),
-                   reserved_hours=float(resources.reserved_hours(spec)), status="reserved")
+                   reserved_hours=display(resources.reserved_hours(spec)), status="reserved")
         allocations.append(job)
         store.save(db, p, "reserve", f"{job['id']} · {spec['purpose']}")
     return job
 
 
 def release(store, pid, jid, spent, receipt):
-    require(type(spent) in (int, float) and math.isfinite(spent) and spent >= 0, "卡时无效")
+    require(finite(spent) and spent >= 0, "卡时无效")
     with store.transaction() as db:
         p = store.read(db, pid)
         job = field({a["id"]: a for a in p.get("allocations", [])}, jid, "资源登记")
         require(not job.get("closed_at"), "已结算")
         require(job["gpus"] or spent == 0, "CPU 工作不能记作 GPU 消耗")
         job.update(closed_at=now(), status="closed", actual=spent, receipt=string(receipt))
-        p["gpu_hours"] = float(resources.charged(p))
+        if type(spent) is Decimal:
+            job["actual_exact"] = True
+        p["gpu_hours"] = display(resources.charged(p))
         if resources.actual_hours(job) > resources.reserved_hours(job) or not resources.within_allowance(p):
             job["overrun"] = True
             if p["status"] == "running":
                 p.update(elapsed=elapsed(p), since=None, status="paused")
-        store.save(db, p, "release", f"{jid} · {spent:g} 卡时")
+        store.save(db, p, "release", f"{jid} · {spent} 卡时")
         return job
 
 
@@ -121,8 +123,7 @@ def _packet(p, lid):
 
 def _verify_material(store, db, p, scope):
     index = Index(db)
-    for sid in scope["materials"]:
-        index.check(p["id"], p["sources"][sid])
+    index.verify_inputs(p["id"], scope["materials"], send=True, store=store)
     try:
         for key in {p["sources"][sid][k] for sid in scope["materials"] for k in ("raw", "view")}:
             store.load(key)

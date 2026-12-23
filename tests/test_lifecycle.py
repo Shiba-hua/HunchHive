@@ -209,7 +209,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(measured["answer"]["summary"], "2 of 4 rows exceed four.")
         calibration_text = "Anonymous practice example about another invented queue."
         calibration = self.source("practice-grade", "human-calibration", b"Fictional scorer: practice case.",
-                                  view=calibration_text.encode())
+                                  view=calibration_text.encode(), reference={"lead":"practice-one","version":1})
         self.refuse_dispatch({"role": "mock-grader", "messages": [reply["id"]], **v2}, reason="独立任务")
         self.refuse_dispatch({"role": "mock-grader", "sources": [paper], **v2}, reason="盲评")
         blind = {"claim": CLAIM, "evidence": [OBSERVATION]}
