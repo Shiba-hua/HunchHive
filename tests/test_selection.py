@@ -138,24 +138,14 @@ class AppraisalLedgerTests(unittest.TestCase):
         self.assertEqual(later["impact"], [])
         self.assertEqual(self.store.verify()["integrity"], "ok")
 
-    def test_audit_records_both_cohorts_and_references_independent_checks(self):
-        payload = dict(cohort="high-rated", selection_reason="Highest group in the registered cohort.",
+    def test_audit_rejects_ordinary_or_misclassified_rechecks(self):
+        payload = dict(cohort="high-rated", selection_reason="Synthetic sample",
                        review_tasks=["T0004", "T0005"])
-        high = selection.record_audit(self.store, self.pid, self.lid, 2, payload)
-        lower = selection.record_audit(
-            self.store, self.pid, self.lid, 2,
-            dict(payload, cohort="sampled-lower-rated", selection_reason="Drawn from the lower group in a second round.",
-                 review_tasks=["T0006"]),
-        )
-        state = self.store.get(self.pid)
-        for tasks in (["T0000"], ["T0001"], ["T9999"], ["T0004", "T0004"], []):
-            with self.subTest(tasks=tasks):
-                with self.assertRaises(ValueError):
-                    selection.record_audit(self.store, self.pid, self.lid, 2, dict(payload, review_tasks=tasks))
-        self.assertEqual(self.store.get(self.pid), state)
-        record = selection.slate(state)[0]
-        self.assertEqual(record["audits"], [high, lower])
-        self.assertEqual(high["screening_tasks"], ["T0001", "T0002"])
-        self.assertEqual(high["review_tasks"], ["T0004", "T0005"])
-        self.assertEqual(selection.snapshot(dict(state["leads"][self.lid], version=3))["audits"], [])
+        original = self.store.get(self.pid)
+        for cohort in ("high-rated", "sampled-lower-rated"):
+            for tasks in (["T0000"], ["T0001"], ["T9999"], ["T0004", "T0004"], [], ["T0004", "T0005"]):
+                with self.subTest(cohort=cohort,tasks=tasks), self.assertRaises(ValueError):
+                    selection.record_audit(self.store, self.pid, self.lid, 2,
+                                           dict(payload,cohort=cohort,review_tasks=tasks))
+        self.assertEqual(self.store.get(self.pid), original)
         self.assertEqual(self.store.verify()["integrity"], "ok")

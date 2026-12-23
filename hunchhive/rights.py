@@ -198,6 +198,10 @@ def _workflow_hashes(projects):
             yield task.get("receipt")
             if task.get("answer"):
                 yield digest(task["answer"])
+                for observation in task["answer"].get("observations", []):
+                    yield sha(observation["text"].strip().encode())
+                for measure in task["answer"].get("measurements", []):
+                    yield digest(measure)
                 for field in ("summary", "next"):
                     if field in task["answer"]:
                         yield sha(task["answer"][field].strip().encode())
@@ -205,9 +209,19 @@ def _workflow_hashes(projects):
             yield sha(note["body"].strip().encode())
         for lead in p["leads"].values():
             for version in [lead, *lead.get("history", [])]:
-                for field in ("reviews", "grades", "external"):
+                for field in ("reviews", "grades", "external", "decisions", "appraisals"):
                     for entry in version.get(field, []):
                         yield digest(entry)
+                        for k in ("summary", "text", "reason", "rationale"):
+                            if isinstance(entry.get(k), str):
+                                yield sha(entry[k].strip().encode())
+                for field in ("claim", "title"):
+                    if version.get(field):
+                        yield sha(version[field].strip().encode())
+                for observation in version.get("evidence", []):
+                    yield sha(observation["text"].strip().encode())
+                for measure in version.get("measurements", []):
+                    yield digest(measure)
 
 
 def require_direct(store, p, src):
@@ -294,3 +308,56 @@ def _apply(store, db, index, direct, affected, status, reason, *, restriction=No
                 changed[p["id"]] = [k for k in ids if k in direct]
             store.save(db, p, "invalidate", f"{' '.join(ids)} · {status} · {reason}")
     return {"affected": changed}
+
+
+def _canonical_keys(data):
+    """Check serialized workflow objects even if JSON was reformatted for the new view."""
+    keys = {sha(data), sha(data.strip())}
+    if len(data) <= 1200000 and data.lstrip().startswith((b"{", b"[")):
+        try:
+            keys.add(digest(json.loads(data)))
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            pass
+    return keys
+
+
+def require_measurement(store, pid, sources, *, index=None):
+    """Follow aliases AND the provenance of every view entering an independent measurement."""
+    if index is None:
+        with store.transaction(False) as db:
+            index = Index(db)
+    forbidden = set(_workflow_hashes(index.projects))
+    inspected = set()
+    for sid in sources:
+        src = index.items.get(sid)
+        require(src and index.owner[sid] == pid and src["status"] == "active" and
+                src["kind"] in RECORDS and src["access"] in {"authorized", "public"},
+                "复测须使用本委托获准的有效原始记录")
+        index.check(pid, src)
+        aliases = index.related(src)
+        lineage = index.related(src, upstream=True)
+        for key in lineage:
+            item = index.items[key]
+            # Code may document a projection, but neither code nor a result summary is a record.
+            require(item["kind"] in RECORDS or (key not in aliases and item["kind"] == "code"),
+                    "复测输入与分析、评分或其他非原始记录具有相同内容或上游关系")
+            if item["kind"] == "code":
+                continue
+            if item.get("parents"):
+                string(item.get("transformation"), "复测投影须注明逐行转换方法及映射")
+                require(any(index.items[parent]["kind"] in RECORDS for parent in item["parents"]),
+                        "逐行投影须关联原始输入")
+            for blob in (item["raw"], item["view"]):
+                if blob in inspected:
+                    continue
+                keys = _canonical_keys(store.load(blob))
+                require(keys.isdisjoint(forbidden), "工作记录、反馈、答案或评分不能用于独立复测")
+                inspected.add(blob)
+    return True
+
+
+def validate_measurements(store, pid, lead, index):
+    """A newly recorded alias can reveal a source was circular after a job completed."""
+    for review in lead["reviews"]:
+        if review["role"] == "re-measurer" and review.get("version") == lead["version"]:
+            require_measurement(store, pid, review.get("sources", []), index=index)

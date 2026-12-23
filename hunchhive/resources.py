@@ -126,3 +126,32 @@ def assess(limits: dict, options: list[dict] | None) -> dict:
     if not statuses:
         reasons.append("已列明的验证方案集合为空，当前没有可以执行的路径")
     return {"status": status, "reasons": reasons}
+
+
+def reserved_hours(job):
+    """The source of truth is the number of devices and duration, not display precision."""
+    return job["gpus"] * _number(job["minutes"]) / 60
+
+
+def actual_hours(job):
+    value = job["actual"]
+    reservation = reserved_hours(job)
+    # A user may settle using the exact display of a recurring fraction of an hour.
+    return reservation if value == float(reservation) else _number(value)
+
+
+def charged(p, *, count_pending=False):
+    total = Fraction(0)
+    for job in p.get("allocations", []):
+        if job.get("closed_at"):
+            total += actual_hours(job)
+        elif count_pending:
+            total += reserved_hours(job)
+    return total
+
+
+def within_allowance(p, request=None):
+    total = charged(p, count_pending=True)
+    if request is not None:
+        total += reserved_hours(request)
+    return total <= _number(p["budget"]["max_gpu_hours"])

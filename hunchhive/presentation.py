@@ -5,9 +5,10 @@ from pathlib import Path
 from datetime import datetime, timezone
 import json
 import statistics
+import tempfile
 
 from .catalog import render_catalog
-from . import selection
+from . import evidence, rights, selection
 from .engine import PRESENTABLE, _ids, _use, active, blockers, field, projects, usage
 from .store import dumps, now, require
 
@@ -126,6 +127,7 @@ def publishable(store, p):
             continue
         require(not blockers(l), "线索需要重新核查")
         require(not any(t["lead"] == l["id"] for t in active(p)), "仍有未结束的复核")
+        evidence.require_sources(l["card"], l["sources"], p["sources"])
         for sid in _ids(l):
             s = _use(p, sid)
             store.load(s["raw"])
@@ -139,6 +141,9 @@ def export(store, pid, path, mode, *, history=(), originals=None):
     require(all(c.get("status") == "historical" for c in history), "历史区仅接受标明历史重构的材料")
     path = Path(path)
     require(not path.exists() and not path.is_symlink(), "请指定全新的导出目录")
+    if mode == "catalog":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return _export_catalog(store, pid, path, history, originals)
     path.mkdir(mode=0o700, parents=True, exist_ok=False)
     if mode == "workbench":
         from .workbench import export_board
@@ -147,8 +152,6 @@ def export(store, pid, path, mode, *, history=(), originals=None):
         require(view["projects"], "未登记的项目")
         return export_board(view, path)
     p = store.get(pid)
-    if mode == "catalog":
-        return render_catalog(publishable(store, p) + list(history), path, title="HunchHive", timestamp=p["updated_at"], originals=originals)
     require(mode == "notes", "未知导出格式")
     # This is a personal archive, never bundled with public releases.
     for task in p["tasks"].values():
@@ -165,3 +168,35 @@ def export(store, pid, path, mode, *, history=(), originals=None):
     target = path / "notes.md"
     target.write_text("\n".join(notes) + "\n", encoding="utf-8")
     return target
+
+
+def _export_catalog(store, pid, path, history, originals):
+    """Render privately, then revalidate under the writer lock before making the directory visible."""
+    initial = store.get(pid)
+    cards = publishable(store, initial)
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".hh-reading-") as working:
+        stage = Path(working) / "edition"
+        render_catalog(cards + list(history), stage, title="HunchHive",
+                       timestamp=initial["updated_at"], originals=originals)
+        with store.transaction() as db:
+            current = store.read(db, pid)
+            require(current == initial, "导出期间研究记录发生变化，须在最新版本重新导出")
+            index = rights.Index(db)
+            withdrawn = {rights.paper_key(s["uri"]) for s in index.items.values()
+                         if s["status"] in rights.WITHDRAWN}
+            for card in [*cards, *history]:
+                require(not any(rights.paper_key(url) in withdrawn for url in evidence.addresses(card)),
+                        "条目引用已撤回材料")
+            for lead in current["leads"].values():
+                if lead["status"] in PRESENTABLE and not lead.get("merged_into"):
+                    evidence.require_sources(lead["card"], lead["sources"], current["sources"])
+                    rights.validate_measurements(store, pid, lead, index)
+                    for sid in _ids(lead):
+                        src = _use(current, sid)
+                        index.check(pid, src)
+                        store.load(src["raw"])
+                        store.load(src["view"])
+            require(not path.exists() and not path.is_symlink(), "导出目标已存在")
+            stage.chmod(0o700)
+            stage.rename(path)
+    return path / "index.html"

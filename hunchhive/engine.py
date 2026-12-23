@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from . import evidence, selection
 from .catalog import validate_card
-from .resources import assess, validate_limits
+from .resources import assess, validate_limits, charged, within_allowance
 from .store import Store, digest, dumps, now, require, schema, seconds, string
 
 ACTIVE = {"running", "stopping", "interrupted"}
@@ -62,7 +62,7 @@ def usage(p):
             if type(value) is int and value >= 0:
                 tokens[key] = tokens.get(key, 0) + value
     return dict(calls=len(p["tasks"]), active=len(active(p)), minutes=round(elapsed(p)/60, 4),
-                gpu_hours=p["gpu_hours"], measured_tokens=tokens)
+                gpu_hours=float(charged(p)), measured_tokens=tokens)
 
 
 def valid_budget(b):
@@ -185,7 +185,7 @@ class Hive(Store):
             require(p["status"] == "paused", "仅能恢复已暂停的项目")
             require(not active(p) and all(j.get("closed_at") for j in p.get("allocations", [])),
                     "仍有未核实退出的工作，先核对状态")
-            require(p["gpu_hours"] <= p["budget"]["max_gpu_hours"], "卡时已超支")
+            require(within_allowance(p), "卡时已超支")
             require(elapsed(p) < 60*p["budget"]["max_minutes"], "调查时限已到")
             p.update(status="running", since=now())
             self.save(db, p, "resume", "已核清未结束的工作，恢复派工")
@@ -255,7 +255,7 @@ class Hive(Store):
 
     def propose(self, pid, spec, *, lid=None, version=None, reason=None):
         """Attach evidence to a version. Changing scope always starts fresh review."""
-        schema(spec, "title claim evidence test options", "origin kind card direct rationale requires_measurement measurements falsifier")
+        schema(spec, "title claim evidence test options", "origin kind card direct rationale requires_measurement measurements falsifier supporting_sources")
         for key in ("title", "claim", "test"):
             string(spec[key], key)
         require(type(spec.get("requires_measurement", False)) is bool, "请说明是否需要数值复测")
@@ -282,6 +282,9 @@ class Hive(Store):
                 s = _use(p, spec["direct"])
                 require(s["kind"] == "experiment" and s["id"] in refs,
                         "请把直接实验的有效记录列入依据")
+            for sid in distinct(spec.get("supporting_sources", [])):
+                _use(p, sid)
+                refs.append(sid)
             if spec["options"]:
                 string(spec.get("rationale"), "资源估算与可检验范围的依据")
             estimate = assess(p["validation"], spec["options"])
@@ -303,9 +306,7 @@ class Hive(Store):
                 require(card["id"] == lid and card["title"] == spec["title"] and
                         card["status"] == "candidate" and card["kind"] == spec.get("kind", "conjecture"),
                         "正文编号、标题、类型或候选标记不符")
-                links = {p["sources"][s]["uri"].split("#")[0] for s in refs}
-                for r in card["references"] + card["data"]:
-                    require(r["url"].split("#")[0] in links, "正文中的链接未登记为有效材料")
+                evidence.require_sources(card, refs, p["sources"])
             record = dict(kind="conjecture", card=None, origin=[], direct=None, rationale="")
             record.update(spec)
             record.update(id=lid, version=ver, at=now(), status="open", reason=reason or "",
@@ -435,6 +436,10 @@ class Hive(Store):
             if action in {"endorse", "finding", "nominate"}:
                 require(lead["status"] not in {"hold", "reject"}, "先重新打开线索")
                 require(not any(t["lead"] == lid for t in active(p)), "核查尚未完成")
+                from . import rights
+                rights.validate_measurements(self, pid, lead, rights.Index(db))
+                if lead["card"]:
+                    evidence.require_sources(lead["card"], lead["sources"], p["sources"])
                 require(not blockers(lead), " · ".join(blockers(lead)))
                 if action == "nominate":
                     require(lead["status"] == "open", "只能提名待审线索")
@@ -445,13 +450,13 @@ class Hive(Store):
             if human:
                 lead["human_hold"] = action in {"hold", "reject"}
             record = selection.snapshot(lead) if action in ("nominate", "endorse", "finding") else None
+            compared = selection.slate(p) if record is not None else []
             if lead["status"] != "invalid":
                 lead["status"] = {"nominate": "candidate", "endorse": "endorsed", "reopen": "open"}.get(action, action)
             item = dict(at=now(), action=action, human=human, reason=string(reason))
             if record is not None:
                 item["selection"] = record
-                item["alternatives"] = [{"id": l["id"], "version": l["version"], "status": l["status"]}
-                    for l in p["leads"].values() if l["id"] != lid and not l.get("merged_into")]
+                item["alternatives"] = [l for l in compared if l["id"] != lid]
             lead["decisions"].append(item)
             self.save(db, p, "decision", f"{lid} v{version} · {action} · {reason}")
             return {"id": lid, "status": lead["status"]}

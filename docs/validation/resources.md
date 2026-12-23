@@ -33,6 +33,6 @@
 python3 tools/check_resources.py
 ```
 
-校验器先核对输入摘要，再为每例启动 `hh assess -`，仅传入 `limits` 和 `options`。全部匹配时退出码为 0。本次 186 次调用均匹配，CLI 或响应错误为 0。当前资源实现的 SHA-256 为 `1148c2a978ad22d9be85f67fff08a75c360671fe3c24ad4e9e074cdae112e08a`。
+校验器先核对输入摘要，再为每例启动 `hh assess -`，仅传入 `limits` 和 `options`。全部匹配时退出码为 0。本次 186 次调用均匹配，CLI 或响应错误为 0。第二次送审时资源实现的 SHA-256 为 `1148c2a978ad22d9be85f67fff08a75c360671fe3c24ad4e9e074cdae112e08a`。
 
 历史首版资源实现摘要为 `37303da9b17ddfb1df26a60881bf00321c5c94763c1b42f0db8f382e0cdadbe4`，修正空列表后的摘要为 `b9ee612d2113cfd33b97a67e57048a9531aa7d10cdb0b9e71252bf8a9911b17d`。本次结果仅覆盖上述固定输入。正式发布验收状态未核实。

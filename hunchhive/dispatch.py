@@ -6,12 +6,13 @@ import os
 import re
 import secrets
 from functools import partial
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 from . import evidence, rights, roles
 from .engine import (PRESENTABLE, ACTIVE, _log_blob, _use, active, distinct,
                      elapsed, field, projects, usage)
-from .store import digest, dumps, now, require, schema, seconds, string
+from .store import digest, dumps, now, require, schema, seconds, sha, string
 
 
 def _excerpt(store, src):
@@ -26,7 +27,7 @@ def _ready_sources(p, ids):
 
 def packet(store, p, job):
     """There is deliberately no arbitrary extra context switch for blind roles."""
-    schema(job, "role model", "sources lead version focus effort minutes calibration messages parents require_identity")
+    schema(job, "role model", "sources lead version focus effort minutes calibration messages parents require_identity blind_check")
     require(type(job.get("require_identity", False)) is bool, "身份核实开关须为布尔值")
     role = job["role"]
     require(role in roles.RULES, "未登记角色")
@@ -51,6 +52,8 @@ def packet(store, p, job):
         require(role not in roles.REVIEW | {"grave-digger"} and "version" not in job, "需要线索和准确版本")
     require(role not in roles.BLIND or not ("messages" in job or "parents" in job),
             "独立任务不能带入历史消息或他人的答案")
+    require("blind_check" not in job or (role == "peer-reviewer" and job["blind_check"] is True),
+            "受控盲核仅用于同行复查")
     require("calibration" not in job or role == "mock-grader", "仅盲评可带人工校准样例")
     if role in roles.OBSERVERS:
         require(not lid and len(ids) == 1, "初读每次只看一份材料")
@@ -61,7 +64,17 @@ def packet(store, p, job):
             return roles.prompt(role, {"material": _excerpt(store, src)}), sorted(ids)
         require(src["kind"] == ("analysis" if role == "revisit" else "tool-output"),
                 "该观察路线需要已有分析或经独立核查的自建工具产物")
+    if job.get("blind_check"):
+        require(len(lead["grades"]) >= 2 and not any(t["role"] == "mock-grader" and
+                t["lead"] == lid for t in active(p)), "受控复核需先完成本版本的初始盲评")
+        require(not any(k in job for k in ("focus", "messages", "sources", "parents")),
+                "盲核不能接受评分、先前意见或附加提示")
+        ids.update(lead["sources"])
+        _ready_sources(p, ids)
+        return roles.prompt(role, {"claim": lead["claim"],
+                                  "evidence": [e["text"] for e in lead["evidence"]]}), sorted(ids)
     if role == "mock-grader":
+        require(not lead.get("selection_audits"), "受控复查已归档，不能覆盖原分组")
         require(not focus and not ids, "盲评不允许外加身份、偏好或上下文")
         require(len(lead["grades"]) + sum(t["role"] == role and t["lead"] == lid and
                 t["version"] == lead["version"] for t in active(p)) < 3, "本版已有三份盲评或在途委托")
@@ -82,6 +95,7 @@ def packet(store, p, job):
         require(all(s["kind"] in {"raw", "record", "experiment", "benchmark"} for s in raw.values()),
                 "复测者应读取原始记录")
         require(ids.intersection(lead["sources"]), "复测需要本线索的原始记录")
+        rights.require_measurement(store, p["id"], raw)
         content = [_excerpt(store, s) for s in raw.values()]
         request = {"question": focus, "records": content}
         targets = evidence.blind_targets(lead, ids)
@@ -156,11 +170,14 @@ def _reserve(store, pid, job):
         token = secrets.token_hex(16)
         stamp = now()
         ref = _log_blob(store, p, text.encode())
+        code_version = digest({f.name: sha(f.read_bytes()) for f in Path(__file__).parent.glob("*.py")})
         timeout = min(left, job.get("minutes", 5)*60)
         p["tasks"][tid] = dict(id=tid, role=job["role"], model=job["model"], status="running",
             lead=job.get("lead"), version=job.get("version"), summary="等待返回", updated_at=stamp,
             started_at=stamp, timeout=timeout, sources=keys, job=job, prompt=ref, valid=True,
-            owner=digest(token), manager=os.getpid(), pid=None)
+            owner=digest(token), manager=os.getpid(), pid=None, code_version=code_version)
+        if job.get("blind_check"):
+            p["tasks"][tid]["screened"] = [g["task"] for g in p["leads"][job["lead"]]["grades"]]
         store.save(db, p, "dispatch", f"{tid} · {job['role']} · {job['model']}")
     return tid, token, text, timeout
 
@@ -192,6 +209,7 @@ def _review(lead, t, answer):
         return
     review = dict(role=role, task=t["id"], version=lead["version"], answer=answer)
     review["sources"] = t["sources"]
+    review["blind_check"] = t["job"].get("blind_check", False)
     review["manuscript"] = evidence.manuscript(lead)
     if role == "re-measurer":
         review["comparison"] = evidence.compare(lead, answer, t["sources"])
@@ -234,6 +252,8 @@ def _finish(store, pid, tid, token, result):
                 if t["role"] == "librarian" and answer["novelty"] != "unknown":
                     require(any(c["source"] in papers for c in answer["citations"]),
                             "文献结论至少须有一项来自本次所读的原始文献")
+                if t["role"] == "re-measurer":
+                    rights.require_measurement(store, pid, t["sources"], index=rights.Index(db))
                 t["answer"] = answer
                 reason = answer["summary"]
                 if lead:

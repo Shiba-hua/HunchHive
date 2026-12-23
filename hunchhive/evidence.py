@@ -210,3 +210,23 @@ def linked_sources(lead, src):
                 matched.append(i)
                 break
     return matched
+
+
+def addresses(value):
+    """Walk every structured source location, including data.links and figure credits."""
+    if isinstance(value, dict):
+        if "url" in value:
+            yield value["url"]
+        for child in value.values():
+            yield from addresses(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from addresses(child)
+
+
+def require_sources(card, selected, sources):
+    """Every destination must be covered by a specific active dependency before review."""
+    active = {sources[sid]["uri"].split("#")[0] for sid in selected
+              if sid in sources and sources[sid]["status"] == "active"}
+    for link in addresses(card):
+        require(link.split("#")[0] in active, "正文中的链接未登记为有效材料，含附加链接和原图出处")

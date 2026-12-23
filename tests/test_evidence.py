@@ -218,3 +218,146 @@ class EvidenceTests(unittest.TestCase):
         self.task("auditor", {"checks": dict.fromkeys(evidence.CHECKS, True) | {"title":False}})
         with self.assertRaisesRegex(ValueError, "审计"):
             self.nominate()
+
+    def linked(self):
+        meta = dict(name="aux",uri="https://example.invalid/aux",license="synthetic",version="fixture",
+                    verification="test material",access="public",kind="paper",status="active")
+        sid = self.hive.source(self.pid,meta,b"auxiliary publication")["id"]
+        doc = self.spec()
+        doc["card"]["data"][0]["links"]=[{"title":"补充资料","url":meta["uri"]+"#page=4"}]
+        return sid, doc
+
+    def test_nested_links_need_active_declarations(self):
+        sid,doc = self.linked()
+        with self.assertRaisesRegex(ValueError,"链接"):
+            self.hive.propose(self.pid,doc)
+        self.hive.invalidate(self.pid,sid,"withdrawn","withdrawn before registration")
+        with self.assertRaisesRegex(ValueError,"链接"):
+            self.hive.propose(self.pid,doc)
+        with self.assertRaisesRegex(ValueError,"失效"):
+            self.hive.propose(self.pid,dict(doc,supporting_sources=[sid]))
+
+    def test_retracted_nested_links_invalidate_nomination(self):
+        sid,doc = self.linked()
+        self.hive.propose(self.pid,dict(doc,supporting_sources=[sid]))
+        self.measure(17)
+        self.other_reviews()
+        self.nominate()
+        before=presentation.export(self.hive,self.pid,self.d/"before","catalog")
+        self.assertIn("aux#page=4",(before.parent/"HH-001.html").read_text())
+        self.hive.invalidate(self.pid,sid,"retracted","retraction after nomination")
+        self.assertEqual(self.lead()["status"],"invalid")
+        after=presentation.export(self.hive,self.pid,self.d/"after","catalog")
+        self.assertFalse((after.parent/"HH-001.html").exists())
+        self.assertNotIn("aux#page=4",(after.parent/"assets"/"search.js").read_text())
+        self.hive.verify()
+
+    def test_legacy_untracked_links_fail_export(self):
+        sid,doc = self.linked()
+        self.hive.propose(self.pid,dict(doc,supporting_sources=[sid]))
+        self.measure(17)
+        self.other_reviews()
+        self.nominate()
+        legacy=self.hive.get(self.pid)
+        legacy["sources"][sid]["status"]="withdrawn"
+        with self.assertRaisesRegex(ValueError,"链接"):
+            presentation.publishable(self.hive,legacy)
+
+    def test_retraction_during_render_never_releases_stale_copy(self):
+        sid,doc = self.linked()
+        self.hive.propose(self.pid,dict(doc,supporting_sources=[sid]))
+        self.measure(17)
+        self.other_reviews()
+        self.nominate()
+        render=presentation.render_catalog
+        def change_source(*args,**kwargs):
+            file=render(*args,**kwargs)
+            self.hive.invalidate(self.pid,sid,"withdrawn","withdrawal during rendering")
+            return file
+        with patch.object(presentation,"render_catalog",side_effect=change_source):
+            with self.assertRaisesRegex(ValueError,"发生变化"):
+                presentation.export(self.hive,self.pid,self.d/"during","catalog")
+        self.assertFalse((self.d/"during").exists())
+
+
+    def test_measurement_cannot_recycle_summaries_or_forum_posts(self):
+        self.hive.propose(self.pid,self.spec())
+        p=self.hive.get(self.pid)
+        def add(raw,kind="record",*,view=None,parents=()):
+            n=len(self.hive.get(self.pid)["sources"])+1
+            meta=dict(name=f"item{n}",uri=URI+str(n),license="synthetic",
+                version="fixture",access="public",status="active",kind=kind,
+                verification="synthetic unit",parents=list(parents),transformation="row positions")
+            return self.hive.source(self.pid,meta,raw,view=view)["id"]
+        note=b"summary of an invented measurement: seventeen rows"
+        s=add(note,"analysis")
+        self.hive.post(self.pid,"invented forum answer")
+        bad=[
+            add(note,parents=[s]), add(note),
+            add(b"different data",view=note),
+            add(b"indirect projection from result",parents=[s]),
+            add(b"invented forum answer"),
+            add(b"row data",view=b" invented forum answer\n"),
+            add(p["leads"]["HH-001"]["claim"].encode()),
+        ]
+        for i,sid in enumerate(bad,2):
+            uid=f"HH-{i:03d}"
+            spec=self.spec(uid=uid)
+            spec.pop("card")
+            spec["evidence"][0]["source"]=sid
+            self.hive.propose(self.pid,spec)
+            job=dict(lead=uid,version=1,model="fixture",role="re-measurer",
+                     sources=[sid],focus="Count the rows")
+            for call in (dispatch.preview,dispatch.run):
+                with self.subTest(sid=sid),self.assertRaises(ValueError):
+                    call(self.hive,self.pid,job)
+        self.assertFalse(self.hive.get(self.pid)["tasks"])
+        self.no_live.assert_not_called()
+        source=add(b"row,number\n1,9\n2,5\n3,2")
+        derived=add(b"1,9\n2,5\n3,2",parents=[source])
+        spec=self.spec(uid="HH-009")
+        spec.pop("card")
+        spec["evidence"][0]["source"]=derived
+        self.hive.propose(self.pid,spec)
+        packet=dispatch.preview(self.hive,self.pid,{**job,"lead":"HH-009","sources":[derived]})
+        self.assertIn(r"1,9\n2,5\n3,2",packet["prompt"])
+
+    def test_new_copy_of_analysis_revokes_independence_at_delivery(self):
+        self.hive.propose(self.pid,self.spec())
+        self.measure(17)
+        self.other_reviews()
+        self.nominate()
+        self.hive.source(self.pid,dict(name="previous result",uri="urn:test:earlier",
+            license="test",version="fixture",verification="test",access="public",
+            status="active",kind="analysis"),b"observation without proposed value record")
+        with self.assertRaisesRegex(ValueError,"非原始记录"):
+            presentation.export(self.hive,self.pid,self.d/"stale","catalog")
+        self.assertFalse((self.d/"stale").exists())
+
+
+    def test_optional_controlled_rechecks_are_blind_and_chronological(self):
+        from hunchhive import selection
+        for n,cohort,score in [(1,"high-rated",4),(2,"sampled-lower-rated",2)]:
+            lid=f"HH-{n:03d}"
+            self.hive.propose(self.pid,self.spec(uid=lid))
+            with self.assertRaises(ValueError):
+                self.task("peer-reviewer",{},lid=lid,blind_check=True)
+            for _ in range(2):
+                self.task("mock-grader",dict(scientific=score,technical=2,probability=.4),lid=lid)
+            with self.assertRaises(ValueError):
+                self.task("peer-reviewer",{},lid=lid,blind_check=True,focus="the grades")
+            pair=[]
+            for _ in range(2):
+                pair.append(self.task("peer-reviewer",{},lid=lid,blind_check=True)["id"])
+                self.assertEqual(set(self.request),{"claim","evidence"})
+            payload=dict(cohort=cohort,selection_reason="fixture only",review_tasks=pair)
+            args=self.hive,self.pid,lid,1
+            with self.assertRaises(ValueError):
+                selection.record_audit(*args,dict(payload,review_tasks=pair[:1]))
+            wrong="high-rated" if n==2 else "sampled-lower-rated"
+            with self.assertRaises(ValueError):
+                selection.record_audit(*args,dict(payload,cohort=wrong))
+            report=selection.record_audit(*args,payload)
+            self.assertEqual(report["review_tasks"],pair)
+            with self.assertRaises(ValueError):
+                selection.record_audit(*args,payload)

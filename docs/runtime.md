@@ -28,3 +28,5 @@ python3 -m unittest discover -s tests -p test_runtime.py
 ## 模型身份
 
 `requested_model` 是实际申请的标识。`actual_model` 缺失时，账本标明 `unverified`。这种回执可以用于不比较模型身份的普通调查，不能据此证明特定型号的表现。将 `require_identity` 设为 true 时，无明确模型标识的回执也不会获采信。只要回执明确报告的模型与申请不同，无论这个开关如何设置都拒绝采信，并把该次调用计入预算。
+
+新派出的内部任务还记录 `code_version`，取已安装包根目录所有 Python 模块的文件名与内容摘要，再对按键排序的 JSON 计算 SHA-256。它与实际发出的提示、任务版本及运行回执分别保存。早期记录没有这一字段。

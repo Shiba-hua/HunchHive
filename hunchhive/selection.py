@@ -110,7 +110,19 @@ def record_audit(store, pid, lid, version, payload):
         project = store.read(db, pid)
         lead = _target(project, lid, version)
         grades = _grades(lead)
-        require(grades, "受控抽查须有本版本的初始盲评")
+        require(2 <= len(grades) <= 3, "受控抽查须有本版本的初始盲评")
+        require(not _current(lead.get("selection_audits", []), version), "本版本的复查分组已经归档")
+        wanted = "high-rated" if any(g["score"] >= 4 for g in grades) else "sampled-lower-rated"
+        require(cohort == wanted, "受控复查分组与预留的初始评分不符")
+        require(len(tasks) == 2, "受控复查需要两份独立的盲核回执")
+        screening = [g["task"] for g in grades]
+        pair = [project.get("tasks", {}).get(t, {}) for t in tasks]
+        require(all(t.get("role") == "peer-reviewer" and t.get("lead") == lid and
+                    t.get("version") == version and t.get("status") == "complete" and t.get("valid")
+                    and t.get("thread") and t.get("screened") == screening
+                    and t.get("job", {}).get("blind_check") for t in pair)
+                and pair[0]["thread"] != pair[1]["thread"],
+                "复查须为初始评分完成后另派的两个独立盲核任务")
         reviews = {r["task"]: r for r in _current(lead.get("reviews", []), version)
                    if r["role"] != "mock-grader"}
         require(all(t in reviews for t in tasks), "复查须引用本版本的独立核查任务")

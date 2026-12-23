@@ -13,7 +13,7 @@
 - [离线目录](docs/catalog.md) 说明分类、证据、图表、排版和引用规则。
 
 - [资料权限](docs/rights.md)、[证据比较](docs/evidence.md)和[遴选记录](docs/selection.md)说明材料、数值和提名各自的检查。
-- [首轮独立验收与修订](docs/validation/first-review.md)保留首轮否决和再次测量的依据。
+- [首轮独立审查与修订](docs/validation/first-review.md)和[第二轮复核](docs/validation/second-review.md)保留各次否决与复验依据。
 
 ## 复刻依据
 

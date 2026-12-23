@@ -16,7 +16,7 @@ COMMON = (
 OBS = (
     "寻找任何值得注意、尚未解释或此前可能未被描述的现象。对每项观察，"
     "给出原始位置、观察本身和兴趣程度。没有线索时返回空数组。"
-    '格式 {"summary":"摘要","observations":[{"locator":"可回查的位置","text":"观察","interest":3}]}。'
+    "字段为 summary（摘要）与 observations（观察数组）。每项含 locator（原始位置）、text（观察）、interest（兴趣）。"
     "interest 为 1 至 5 的整数。"
 )
 RULES = {
@@ -45,8 +45,8 @@ DISCUSSION = {"coordinator", "captain", "tool-builder"}
 REVIEW = set(RULES) - OBSERVERS - DISCUSSION - {"grave-digger"}
 _EXTRA = {
     "librarian": ',"novelty":"known|member|variant|new|unknown","citations":[{"source":"来源编号","locator":"位置"}]',
-    "mock-grader": ',"scientific":3,"technical":2,"probability":0.5',
-    "re-measurer": ',"measurements":[{"metric":"指标","scope":"范围","unit":"单位","denominator":null,"value":0}]',
+    "mock-grader": "",
+    "re-measurer": "",
     "auditor": ',"checks":{"title":false,"claim":false,"evidence":false,"falsifier":false,"measurements":false,"experiment":false}',
 }
 _VERDICTS = {"support", "challenge", "uncertain"}
@@ -62,14 +62,14 @@ def prompt(role, material):
                + _EXTRA.get(role, "") + '}。枚举取其中一项。'
                "support 表示本项检查通过，challenge 表示有实质反证，uncertain 表示暂不能判断。")
         if role == "re-measurer":
-            fmt += ("按 targets 原样复制指标、范围和单位。独立计算数值、分母。没有分母的量填 null。"
+            fmt += ("另加 measurements 数组。每项按 targets 原样复制 metric、scope、unit，独立计算数值 value 和整数分母 denominator。没有分母的量填 null。"
                     "无法复算时用空数组。这里的 support 只能表示完成复算，不能代表赞成未展示的原判断。")
         if role == "auditor":
             fmt += ("逐项判断稿件标题、核心主张、证据与出处、可能推翻的条件、数值覆盖和实验披露。"
                     "重点查找正文中没有列入核对计划的测量、误标为推导的经验判断和无直接证据的结果。"
                     "全部核实或确实不适用的项目才填 true，未核实或不一致的填 false 并说明原因。")
         if role == "mock-grader":
-            fmt += "两个评分均取 1 至 5 的整数。probability 为 0 至 1 的主观概率。"
+            fmt += "另加 scientific 和 technical 两个字段，分别填入 1 至 5 的整数。另加 probability，填 0 至 1 的主观概率。"
         if role == "librarian":
             fmt += "类别依次表示已知、新成员、新变体、新类别和无法判断。除无法判断外，至少引用一份本次的原始文献，另可列出输入数据。"
     return COMMON + "\n" + RULES[role] + "\n" + fmt + "\n\n" + dumps(material)
