@@ -889,10 +889,13 @@ function selectionView(lead) {
   const q = snapshot.evidence_quality;
   if (q) {
     line("证据质量", "原始依据 " + list(q.evidence).length + " 项 · 独立核查 " +
-      list(q.checks).length + " 份 · 记录的异议 " + (list(q.contrary).length + list(q.external_challenges).length) + " 项");
+      list(q.checks).length + " 份 · 本版异议 " + (list(q.contrary).length + list(q.external_challenges).length) +
+      " 项 · 旧版未结 " + list(snapshot.prior_issues).filter(item => !item.resolved).length +
+      " 项 · 关联限制 " + (list(snapshot.related_holds).length + list(snapshot.related_objections).length) + " 项");
     for (const check of list(q.contrary)) section.append(node("p", "prose", check.task + " · " + check.answer.summary));
   }
   for (const hold of list(snapshot.related_holds)) line("研究者决定", hold);
+  for (const conflict of list(snapshot.related_objections)) line("关联异议", conflict);
   for (const prior of list(snapshot.prior_issues)) {
     line("旧版 v" + prior.version + " · " + prior.key, prior.issue + " · " + prior.status);
     section.append(node("p", "prose", prior.claim + "　" + prior.summary));

@@ -143,6 +143,7 @@ figure {margin:32px 0 0}
 .enlarge:before {content:""; position:absolute; inset:-8px}
 figcaption {display:flex; gap:16px; margin-top:16px; font-size:14px; line-height:21px}
 figcaption strong {flex-shrink:0}
+figcaption > div {min-width:0; overflow-wrap:anywhere}
 table {width:100%; min-width:320px; border-collapse:collapse; font-variant-numeric:tabular-nums}
 td,th {padding:14px 8px; text-align:center; min-width:7em; border-bottom:1px solid var(--line)}
 th {color:#754229; border-block:1px solid; background:#faf6ee}
@@ -250,6 +251,9 @@ dialog::backdrop {background:#22211f70}
   .entries a {grid-template-columns:36px minmax(0,1fr); gap:8px}
   .entries a>span {font-size:22px}
   article h1 {width:100%; line-height:1.21}
+  article figcaption {gap:10px; line-break:strict}
+  article figcaption > div {margin-inline-end:1em}
+  article figcaption sup {display:inline-block}
   .sources summary {min-height:70px}
   .plate {padding:40px 0 0}
   .plate:has(.branch,.stat) {padding:34px 6px 10px}

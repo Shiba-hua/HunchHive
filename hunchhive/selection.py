@@ -57,6 +57,7 @@ def snapshot(lead, *, project=None):
         "external": external,
         "prior_issues": revisions.prior(lead),
         "related_holds": revisions.human_restrictions(project, lead) if project is not None else [],
+        "related_objections": revisions.related_objections(project, lead) if project is not None else [],
         "archived_dispositions": list(revisions.dispositions(lead).values()),
         "human_appraisals": _current(lead.get("appraisals", []), version),
         "audits": _current(lead.get("selection_audits", []), version),

@@ -74,7 +74,12 @@ class SelectionTests(unittest.TestCase):
         merged = dict(fixture("HH-003"), merged_into=rated["id"])
         invalid = dict(fixture("HH-004"), status="invalid")
         p = {"leads": {lead["id"]: lead for lead in (invalid, unrated, merged, rated)}}
-        self.assertEqual(selection.slate(p), [selection.snapshot(rated), selection.snapshot(unrated)])
+        items = selection.slate(p)
+        self.assertEqual([item["id"] for item in items], ["HH-001", "HH-002"])
+        self.assertEqual(items, [selection.snapshot(rated, project=p), selection.snapshot(unrated, project=p)])
+        for item, original in zip(items, (rated,unrated)):
+            self.assertTrue(item["related_objections"])
+            self.assertEqual(dict(item, related_objections=[]), selection.snapshot(original))
 
     def test_nomination_snapshot_is_detached(self):
         lead = fixture()
