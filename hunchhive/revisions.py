@@ -53,7 +53,7 @@ def _concerns(version):
             flags.append("反证")
         if role == "librarian" and a.get("novelty") == "known":
             flags.append("主张已知")
-        if role in {"librarian", "peer-reviewer", "auditor", "safety-reader"} and a["verdict"] == "uncertain":
+        if role in {"librarian", "peer-reviewer", "auditor", "safety-reader", "grave-digger"} and a["verdict"] == "uncertain":
             flags.append("待核查")
         if role == "auditor" and any(a.get("checks", {}).get(k) is not True for k in evidence.CHECKS):
             flags.append("审计未通过")
@@ -130,9 +130,16 @@ def issues(lead):
             for i in prior(lead) if not i["resolved"]]
 
 
+def human_restrictions(project, lead):
+    """A human hold applies to that submission even when the original is a merged child."""
+    return [f"同稿 {o['id']} 仍受研究者的搁置或否决约束，须由研究者在原件明确重开"
+            for o in project["leads"].values()
+            if o["id"] != lead["id"] and o.get("human_hold") and _same(o, lead)]
+
+
 def duplicate_issues(project, lead):
     """A new number or merging the old number must not erase an identical disputed submission."""
-    problems = []
+    problems = human_restrictions(project, lead)
     for other in project["leads"].values():
         if other["id"] == lead["id"]:
             continue

@@ -53,7 +53,8 @@ class InvestigationCosts(unittest.TestCase):
         pid,sid=self.project()
         for minutes in (1,1,2,3,2,3,1,2,3):
             entry=self.book(pid,sid,minutes)
-            controls.release(self.hive,pid,entry["id"],entry["reserved_hours"],"test")
+            result = controls.release(self.hive,pid,entry["id"],resources.reserved_hours(entry),"test")
+            self.assertTrue(result["actual_as_reserved"])
         self.assertEqual(resources.charged(self.hive.get(pid)), Fraction(3,10))
         self.assertEqual(self.hive.get(pid)["status"],"running")
 
@@ -76,6 +77,16 @@ class InvestigationCosts(unittest.TestCase):
         self.assertEqual(self.hive.get(pid)["status"],"paused")
         self.assertEqual(self.hive.resume(pid)["status"],"running")
         self.assertEqual(self.hive.get(pid)["gpu_hours"],.3)
+
+    def test_decimal_and_rounded_display_do_not_silently_replace_the_receipt(self):
+        pid,sid=self.project(1)
+        entry=self.book(pid,sid,4)
+        amount = entry["reserved_hours"]
+        self.assertEqual(amount, 0.06666666666666667)
+        report=controls.release(self.hive,pid,entry["id"], amount, "rounded up")
+        self.assertTrue(report["overrun"])
+        self.assertEqual(resources.charged(self.hive.get(pid)), Fraction(str(amount)))
+        self.assertGreater(resources.charged(self.hive.get(pid)), Fraction(1,15))
 
     def test_zero_budget_allows_only_zero_charge(self):
         pid,sid=self.project(0)

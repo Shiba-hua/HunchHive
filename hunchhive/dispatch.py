@@ -54,14 +54,14 @@ def _assemble(store, p, job):
     lid = job.get("lead")
     lead = field(p["leads"], lid, "线索") if lid else None
     if lead:
-        require(job.get("version") == lead["version"], "派工版本与当前线索不符")
+        require(type(job.get("version")) is int and job["version"] == lead["version"], "派工版本与当前线索不符")
         require(lead["status"] != "invalid", "无效线索不能作为研究依据")
         if role == "grave-digger":
             require(lead["status"] in ("hold", "reject"), "旧案须已搁置或否决")
-        if role in roles.REVIEW:
+        elif role in roles.REVIEW:
             require(lead["status"] not in {"hold", "reject"}, "暂存线索先交给旧案复查员")
     else:
-        require(role not in roles.REVIEW | {"grave-digger"} and "version" not in job, "需要线索和准确版本")
+        require(role not in roles.REVIEW and "version" not in job, "需要线索和准确版本")
     require(role not in roles.BLIND or not ("messages" in job or "parents" in job),
             "独立任务不能带入历史消息或他人的答案")
     require("blind_check" not in job or (role == "peer-reviewer" and job["blind_check"] is True),
@@ -134,7 +134,9 @@ def _assemble(store, p, job):
                 material["issue_types"] = {i["key"]: i["issue"] for i in revisions.prior(lead)
                                            if i["key"] in lead["responses"]}
         if role == "grave-digger":
-            material["previous_decisions"] = lead["decisions"]
+            # Do not forward other leads, private reasons or selection snapshots.
+            material["previous_decisions"] = [{"action": d["action"], "at": d["at"]}
+                                              for d in lead["decisions"]]
     for key in distinct(job.get("messages", [])):
         note = next((m for m in p["messages"] if m["id"] == key), None)
         require(note and note["valid"], "无效的讨论记录")
@@ -150,6 +152,10 @@ def _assemble(store, p, job):
         ids.update(parent["sources"])
         material.setdefault("notes", []).append(parent["answer"])
     raw = _ready_sources(p, ids)
+    if role == "grave-digger":
+        old = {h for sid in lead["sources"] for h in rights._hashes(p["sources"][sid])}
+        require(any(not (rights._hashes(s) & old) for s in raw.values()),
+                "旧案复查须有不同于原线索材料的新依据")
     if role == "librarian":
         require(any(s["kind"] == "paper" for s in raw.values()), "先通过 Codex 检索并登记有效的原始文献")
     material["sources"] = [

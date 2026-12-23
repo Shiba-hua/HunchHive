@@ -892,6 +892,7 @@ function selectionView(lead) {
       list(q.checks).length + " 份 · 记录的异议 " + (list(q.contrary).length + list(q.external_challenges).length) + " 项");
     for (const check of list(q.contrary)) section.append(node("p", "prose", check.task + " · " + check.answer.summary));
   }
+  for (const hold of list(snapshot.related_holds)) line("研究者决定", hold);
   for (const prior of list(snapshot.prior_issues)) {
     line("旧版 v" + prior.version + " · " + prior.key, prior.issue + " · " + prior.status);
     section.append(node("p", "prose", prior.claim + "　" + prior.summary));

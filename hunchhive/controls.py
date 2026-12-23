@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+from fractions import Fraction
 import os
 import secrets
 import time
@@ -50,8 +51,17 @@ def release(store, pid, jid, spent, receipt):
         job = field({a["id"]: a for a in p.get("allocations", [])}, jid, "资源登记")
         require(not job.get("closed_at"), "已结算")
         require(job["gpus"] or spent == 0, "CPU 工作不能记作 GPU 消耗")
+        # Only an explicitly submitted exact fraction can be booked at the exact
+        # duration. A rounded number is always the reported amount, even one step over.
+        if type(spent) is Fraction and spent == resources.reserved_hours(job):
+            job["actual_as_reserved"] = True
+            spent = display(spent)
+        elif type(spent) is Fraction:
+            exact = display(spent)
+            require(number(exact) == spent, "循环小数请按实际计量精度填报，或核对与预留值相同的精确分数")
+            spent = exact
         job.update(closed_at=now(), status="closed", actual=spent, receipt=string(receipt))
-        if type(spent) is Decimal:
+        if type(spent) in (float, Decimal):
             job["actual_exact"] = True
         p["gpu_hours"] = display(resources.charged(p))
         if resources.actual_hours(job) > resources.reserved_hours(job) or not resources.within_allowance(p):

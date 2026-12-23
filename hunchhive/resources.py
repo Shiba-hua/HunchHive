@@ -1,7 +1,6 @@
 """检验未来验证方案的资源需求。缺失值和 None 表示未知。"""
 
 from fractions import Fraction
-import math
 
 from .precision import finite, number
 
@@ -10,18 +9,9 @@ _NUMBERS = ("gpus", "gpu_hours", "hours")
 
 
 def _exceeds(a, b, *, factor=1) -> bool:
-    left, right = number(a), factor * number(b)
-    if left <= right:
-        return False
-    # Only Python float callers may have rounded an arithmetic expression.
-    if (type(a) is not float or type(b) is not float
-            or left.denominator == 1 or right.denominator == 1):
-        return True
-    try:
-        step = min(math.ulp(a), math.ulp(float(right)))
-    except OverflowError:
-        return True
-    return left - right > Fraction.from_float(step)
+    # A single representable step may be an actual budget difference.
+    # Never infer a tolerance from the input type or the magnitude.
+    return number(a) > factor * number(b)
 
 
 def _validate_fields(values: dict, allowed: set[str], label: str) -> None:
@@ -142,14 +132,9 @@ def reserved_hours(job):
 
 
 def actual_hours(job):
-    value = job["actual"]
-    # Preserve the Python API's recurring-fraction display round trip. CLI
-    # settlements always state the actual decimal amount, even one digit over.
-    if type(value) is float:
-        reservation = reserved_hours(job)
-        if reservation.denominator % 3 == 0 and value == float(reservation):
-            return reservation
-    return number(value)
+    if job.get("actual_as_reserved") is True:
+        return reserved_hours(job)
+    return number(job["actual"])
 
 
 def charged(p, *, count_pending=False):

@@ -48,14 +48,14 @@ def _article(lead):
     return None
 
 
-def _lead(lead):
+def _lead(lead, *, project=None):
     item = {k: lead[k] for k in ("id", "title", "claim", "status", "version", "evidence")}
     notes = [lead["test"], lead["rationale"], *lead["resources"]["reasons"]]
     notes.extend(filter(None, (lead.get("reason"),)))
     if lead.get("merged_into"):
         notes.insert(0, "已合并至 " + lead["merged_into"])
     item.update(merged_into=lead.get("merged_into"), card=_article(lead), reviews=[_review(r) for r in lead["reviews"]],
-                decisions=lead["decisions"], grades=lead["grades"], selection=selection.snapshot(lead),
+                decisions=lead["decisions"], grades=lead["grades"], selection=selection.snapshot(lead, project=project),
                 history=[{k: h[k] for k in ("version", "status", "title", "reason")} for h in lead["history"]],
                 resources="\n".join(filter(None, notes)))
     for opinion in lead["external"]:
@@ -82,7 +82,7 @@ def snapshot(store):
         out.append({"id": p["id"], "question": p["question"], "status": p["status"],
                     "budget": p["budget"], "validation": p["validation"], "usage": usage(p), "tasks": tasks, "messages": msgs,
                     "sources": sources, "events": p["events"], "allocations": p.get("allocations", []),
-                    "leads": [_lead(v) for v in sorted(p["leads"].values(), key=_sort)]})
+                    "leads": [_lead(v, project=p) for v in sorted(p["leads"].values(), key=_sort)]})
     return {"updated_at": max((p["updated_at"] for p in states), default=now()),
             "projects": browser_copy(out)}
 

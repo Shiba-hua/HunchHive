@@ -132,9 +132,15 @@ def _check_history(store, p, lead):
 
 
 def confirm(store, p, lead):
+    from .roles import REVIEW
     _check_history(store, p, lead)
     tasks = set(lead.get("origin", []))
     reviews = {r["task"]:r for r in lead["reviews"]}
+    expected = {t["id"] for t in p["tasks"].values()
+                if t.get("lead") == lead["id"] and t.get("version") == lead["version"]
+                and t["status"] == "complete" and t["role"] in REVIEW}
+    require(len(reviews) == len(lead["reviews"]) and set(reviews) == expected,
+            "核查清单与已完成任务不符，不能忽略旧案复查或其他核查")
     tasks.update(reviews)
     tasks.update(g["task"] for g in lead["grades"])
     tasks.update(r["id"] for r in lead["external"] if r.get("mode")=="bridge" and r.get("status")=="complete")

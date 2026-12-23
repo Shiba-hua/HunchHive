@@ -1,3 +1,5 @@
+from decimal import Decimal
+import math
 import unittest
 
 from hunchhive.resources import assess, validate_limits
@@ -80,6 +82,9 @@ class ResourceTests(unittest.TestCase):
         limits = dict(gpus=1, gpu_hours=0.3, hours=0.3, assets=[])
         option = dict(gpus=1, gpu_hours=0.1 + 0.2, hours=0.3,
                       assets=[], sufficient=True)
+        with self.assertRaisesRegex(ValueError, "卡数与时长"):
+            assess(limits, [option])
+        option.update(gpu_hours=Decimal("0.1") + Decimal("0.2"))
         self.assertEqual(assess(limits, [option])["status"], "feasible")
         option.update(gpu_hours=0.30001, hours=0.4)
         self.assertEqual(assess(limits, [option])["status"], "infeasible")
@@ -90,6 +95,34 @@ class ResourceTests(unittest.TestCase):
 
 
 class ExactBoundaries(unittest.TestCase):
+    def test_one_float_step_cannot_be_free(self):
+        for small in (.3, .7, 1.0, 562949953421312.375, 1e-12, 1e-301, 0.0, 1e24):
+            bigger = math.nextafter(small, math.inf)
+            for key in ("hours", "gpu_hours"):
+                with self.subTest(lower=small, higher=bigger, key=key):
+                    base = dict(gpus=0, hours=small, gpu_hours=0, assets=[])
+                    if key == "gpu_hours":
+                        base.update(gpus=1, hours=bigger, gpu_hours=small)
+                    for num in (float, lambda f: Decimal(repr(f))):
+                        cap = dict(base, **{key:num(small)})
+                        exact = dict(cap, sufficient=True)
+                        self.assertEqual(assess(cap,[exact])["status"], "feasible")
+                        over = dict(exact, **{key:num(bigger)})
+                        self.assertEqual(assess(cap,[over])["status"], "infeasible")
+                        self.assertEqual(assess(cap,[over,exact])["status"], "feasible")
+                        self.assertEqual(assess(cap,[{key:num(bigger)}])["status"],"infeasible")
+        self.assertEqual(math.nextafter(562949953421312.375, math.inf),562949953421312.5)
+
+    def test_capacity_multiplication_has_no_hidden_tolerance(self):
+        for t in (.125, .375, 562949953421312.375):
+            limit = t * 2
+            cap = dict(gpus=2, hours=t, gpu_hours=limit * 2, assets=[])
+            self.assertEqual(assess(cap,[{"gpu_hours":limit}])["status"], "unknown")
+            over = math.nextafter(limit, math.inf)
+            self.assertEqual(assess(cap,[{"gpu_hours":over}])["status"], "infeasible")
+            with self.assertRaisesRegex(ValueError,"乘积"):
+                assess(cap,[dict(gpus=2, hours=t, gpu_hours=over)])
+
     def test_rejects_excess_of_one_on_large_integral_limit(self):
         for upper, need in ((10**12,10**12+1),(10**18,10**18+1),(1,1.0000000000005)):
             for k in ("hours", "gpu_hours"):

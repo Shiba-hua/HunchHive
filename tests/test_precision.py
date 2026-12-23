@@ -177,4 +177,9 @@ class LiteralResources(unittest.TestCase):
         self.assertIs(type(decoded["probability"]), float)
         caps = dict(gpus=1, hours=0.3, gpu_hours=0.3, assets=[])
         need = dict(caps, sufficient=True, gpu_hours=0.1+0.2)
+        with self.assertRaisesRegex(ValueError, "乘积"):
+            resources.assess(caps, [need])
+        cap = dict(caps, hours=1)
+        self.assertEqual(resources.assess(cap, [dict(need, hours=1)])["status"], "infeasible")
+        need["gpu_hours"] = Decimal("0.1")+Decimal("0.2")
         self.assertEqual(resources.assess(caps, [need])["status"], "feasible")

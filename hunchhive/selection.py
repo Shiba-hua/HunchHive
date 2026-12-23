@@ -19,7 +19,7 @@ def _grades(lead):
             if g.get("version", versions.get(g["task"], version)) == version]
 
 
-def snapshot(lead):
+def snapshot(lead, *, project=None):
     """Return detached JSON data for the given lead version's selection record."""
     version = lead["version"]
     grades = _grades(lead)
@@ -56,6 +56,7 @@ def snapshot(lead):
         "independent_reviews": reviews,
         "external": external,
         "prior_issues": revisions.prior(lead),
+        "related_holds": revisions.human_restrictions(project, lead) if project is not None else [],
         "archived_dispositions": list(revisions.dispositions(lead).values()),
         "human_appraisals": _current(lead.get("appraisals", []), version),
         "audits": _current(lead.get("selection_audits", []), version),
@@ -64,7 +65,7 @@ def snapshot(lead):
 
 def slate(p):
     """Return comparable project leads in stable ID order for researcher review."""
-    return [snapshot(lead) for _, lead in sorted(p["leads"].items())
+    return [snapshot(lead, project=p) for _, lead in sorted(p["leads"].items())
             if lead["status"] != "invalid" and not lead.get("merged_into")]
 
 

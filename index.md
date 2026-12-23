@@ -13,7 +13,7 @@
 - [离线目录](docs/catalog.md) 说明分类、证据、图表、排版和引用规则。
 
 - [资料权限](docs/rights.md)、[人工校准](docs/calibration.md)、[证据比较](docs/evidence.md)、[数值精度](docs/measurement-precision.md)和[遴选记录](docs/selection.md)说明材料、数值和提名各自的检查。
-- [首轮独立审查与修订](docs/validation/first-review.md)、[第二轮复核](docs/validation/second-review.md)、[第三轮复核](docs/validation/third-review.md)、[第四轮复核](docs/validation/fourth-review.md)、[第五轮复核](docs/validation/fifth-review.md)和[第六轮复核](docs/validation/sixth-review.md)保留各次否决与复验依据。
+- [首轮独立审查与修订](docs/validation/first-review.md)、[第二轮复核](docs/validation/second-review.md)、[第三轮复核](docs/validation/third-review.md)、[第四轮复核](docs/validation/fourth-review.md)、[第五轮复核](docs/validation/fifth-review.md)、[第六轮复核](docs/validation/sixth-review.md)和[第七轮复核](docs/validation/seventh-review.md)保留各次否决与复验依据。
 
 ## 复刻依据
 

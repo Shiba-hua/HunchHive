@@ -42,7 +42,7 @@ RULES = {
 OBSERVERS = {"observer", "revisit", "compare"}
 BLIND = {"observer", "re-measurer", "mock-grader"}
 DISCUSSION = {"coordinator", "captain", "tool-builder"}
-REVIEW = set(RULES) - OBSERVERS - DISCUSSION - {"grave-digger"}
+REVIEW = set(RULES) - OBSERVERS - DISCUSSION
 _EXTRA = {
     "librarian": ',"novelty":"known|member|variant|new|unknown","citations":[{"source":"来源编号","locator":"位置"}]',
     "mock-grader": "",

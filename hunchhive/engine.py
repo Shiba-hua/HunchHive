@@ -309,7 +309,7 @@ class Hive(Store):
             history, ver = [], 1
             if lid is not None:
                 lead = field(p["leads"], lid, "线索")
-                require(lead["version"] == version, "线索版本冲突")
+                require(type(version) is int and lead["version"] == version, "线索版本冲突")
                 require(not lead.get("merged_into"), "合并中的从项须先撤销合并")
                 require(not lead.get("human_hold"), "研究者已搁置，先请研究者决定是否重新开启")
                 string(reason, "修改原因")
@@ -330,7 +330,7 @@ class Hive(Store):
             record.update(id=lid, version=ver, at=now(), status="open", reason=reason or "",
                           history=history, sources=sorted(set(refs)), dependencies=[],
                           resources=estimate, decisions=[], reviews=[], grades=[], external=[])
-            record["evidence_originals"] = {e["source"]:p["sources"][e["source"]]["raw"]
+            record["evidence_originals"] = {e["source"]:rights._text(p["sources"][e["source"]], "raw")
                                             for e in record["evidence"]}
             revisions.validate_responses(record)
             record["linked"] = evidence.linked_sources(record, p["sources"])
@@ -339,6 +339,7 @@ class Hive(Store):
             return {"id": lid, "version": ver, "resources": estimate}
 
     def post(self, pid, body, *, lid=None, task=None, sources=None, reply=None, human=False):
+        require(type(human) is bool, "研究者确认须为布尔值")
         with self.transaction() as db:
             p = self.read(db, pid)
             author = "研究者" if human else "Codex"
@@ -446,6 +447,8 @@ class Hive(Store):
         return record
 
     def decide(self, pid, lid, version, action, reason, *, human=False):
+        require(type(human) is bool, "研究者确认须为布尔值")
+        require(type(version) is int, "版本号须为整数")
         require(action in {"endorse", "finding", "hold", "reject", "reopen", "nominate"}, "未知决定")
         with self.transaction() as db:
             p = self.read(db, pid)
@@ -476,7 +479,7 @@ class Hive(Store):
                 require(human, "研究者作出的决定须由研究者重新开启")
             if human:
                 lead["human_hold"] = action in {"hold", "reject"}
-            record = selection.snapshot(lead) if action in ("nominate", "endorse", "finding") else None
+            record = selection.snapshot(lead, project=p) if action in ("nominate", "endorse", "finding") else None
             compared = selection.slate(p) if record is not None else []
             if lead["status"] != "invalid":
                 lead["status"] = {"nominate": "candidate", "endorse": "endorsed", "reopen": "open"}.get(action, action)
@@ -506,7 +509,7 @@ def blockers(lead):
             expected.discard(r["role"])
         if r["role"] == "librarian" and r["answer"]["novelty"] == "known":
             reasons.append("主张已知")
-        if r["role"] in CHECKS | {"auditor", "safety-reader"} and r["answer"]["verdict"] == "uncertain":
+        if r["role"] in CHECKS | {"auditor", "safety-reader", "grave-digger"} and r["answer"]["verdict"] == "uncertain":
             reasons.append("待核查 " + r["task"])
         if r["answer"]["verdict"] == "challenge":
             reasons.append("待处理的反证 " + r["task"])
