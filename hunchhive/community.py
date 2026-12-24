@@ -172,10 +172,19 @@ def _box(db, pid, actor):
         "SELECT mid,sender,at,kind,body,parent FROM mailbox WHERE project=? AND recipient=? ORDER BY rowid",
         (pid, actor),
     )
-    return [dict(zip(("mail", "from", "at", "kind", "body", "parent"), row)) for row in rows]
+    messages = [dict(zip(("mail", "from", "at", "kind", "body", "parent"), row)) for row in rows]
+    if actor != "host" and messages:
+        # Do not let a message the author never received censor that author's work.
+        # Read markers share the private mail boundary and never enter a task packet.
+        db.execute("CREATE TABLE IF NOT EXISTS mail_seen(project TEXT, mid TEXT, PRIMARY KEY(project,mid))")
+        db.executemany("INSERT OR IGNORE INTO mail_seen VALUES(?,?)", [(pid, m["mail"]) for m in messages])
+    return messages
 
 
 def _mail(store, db, p, sender, recipient, body, kind, parent=None):
+    from .engine import require_time
+
+    require_time(p)
     require(recipient != sender, "不能给自己寄信")
     require(
         recipient == "host" or (recipient in p["tasks"] and _available(p, p["tasks"][recipient])), "收件成员当前不可用"
@@ -203,22 +212,41 @@ def host(store, pid, recipient=None, body=None):
 
 
 def _public_safe(db, p, t, texts):
+    from .screening import _compact, _copied
+
     parts = list(texts)
-    require(not any(_PATTERN.search(s) for s in parts), "禁止转交社区通行码")
-    for row in db.execute(
-        "SELECT body FROM mailbox WHERE project=? AND (sender=? OR recipient=?)", (p["id"], t["id"], t["id"])
+    joined = _compact("\n".join(parts))
+    require("hhm_" not in joined, "禁止转交社区通行码")
+    lines = {_compact(line) for part in parts for line in part.splitlines()}
+    seen = set()
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_seen'").fetchone():
+        seen = {r[0] for r in db.execute("SELECT mid FROM mail_seen WHERE project=?", (p["id"],))}
+    for mid, at, sender, body in db.execute(
+        "SELECT mid,at,sender,body FROM mailbox WHERE project=? AND (sender=? OR recipient=?)",
+        (p["id"], t["id"], t["id"]),
     ):
-        require(
-            not any(row[0] == s.strip() or (len(row[0].encode()) >= 16 and row[0] in s) for s in parts),
-            "不得在公开答复中转交私信正文",
-        )
+        if sender != t["id"] and mid not in seen:
+            continue
+        value = _compact(body)
+        if not _copied(value, joined, lines):
+            continue
+        if any(
+            _public(p, m) and m["at"] < at and any(value in _compact(m.get(k, "")) for k in ("title", "body"))
+            for m in p["messages"]
+        ):
+            continue
+        raise ValueError("不得在公开答复中转交私信正文")
 
 
 def check_result(db, p, t, result):
     if not t.get("live"):
         return
     try:
-        _public_safe(db, p, t, _texts(result))
+        # The result envelope includes constants like 'ok', thread IDs and
+        # runtime fields. Only the member's own answer is a public utterance.
+        answer = result.get("result")
+        _public_safe(db, p, t, _texts(answer if answer is not None else result.get("raw_reply", "")))
+        require(not _PATTERN.search(result.get("raw_reply", "")), "禁止转交社区通行码")
     except ValueError:
         result.clear()
         result.update(status="failed", reason="答复含有不应公开的通信内容，未采用", thread=t.get("agent_id"))
@@ -228,8 +256,9 @@ def _texts(v):
     if isinstance(v, str):
         yield v
     elif isinstance(v, dict):
-        for value in v.values():
-            yield from _texts(value)
+        for field, value in v.items():
+            if field not in {"reply", "related"}:
+                yield from _texts(value)
     elif isinstance(v, list):
         for value in v:
             yield from _texts(value)

@@ -203,7 +203,8 @@ def editorial_issues(lead):
     if not audit:
         issues.append("缺少对本版完整正文、定量口径与依据的逐项独立审计")
     for r in audit:
-        pending = [k for k in CHECKS if r["answer"].get("checks", {}).get(k) is not True]
+        required = CHECKS + (("confidence",) if card.get("confidence") else ())
+        pending = [k for k in required if r["answer"].get("checks", {}).get(k) is not True]
         if pending:
             issues.append(f"本版逐项审计仍有未通过项 {r['task']} · " + "、".join(pending))
     return issues

@@ -17,21 +17,42 @@ class ScreeningTests(unittest.TestCase):
         self.enterContext(patch("hunchhive.runtime.call", side_effect=AssertionError("no model")))
         self.store = Hive(self.enterContext(TemporaryDirectory()), create=True)
         self.budget = dict(max_workers=12, max_calls=32, max_minutes=10)
-        self.pid = self.store.new("检验两组差异", self.budget, dict(hours=2),
-                                  opening=dict(title="共同委托", deliverable="原始依据"))["id"]
+        self.pid = self.store.new(
+            "检验两组差异", self.budget, dict(hours=2), opening=dict(title="共同委托", deliverable="原始依据")
+        )["id"]
         for n, kind in enumerate(("record", "paper", "record"), 1):
-            self.store.source(self.pid, dict(name=kind, kind=kind, uri=f"https://example.invalid/{n}",
-                license="fixture", version="v1", access="public", status="active", verification="fixture"),
-                f"fixture contents {n}".encode())
+            self.store.source(
+                self.pid,
+                dict(
+                    name=kind,
+                    kind=kind,
+                    uri=f"https://example.invalid/{n}",
+                    license="fixture",
+                    version="v1",
+                    access="public",
+                    status="active",
+                    verification="fixture",
+                ),
+                f"fixture contents {n}".encode(),
+            )
         self.ticket, self.member, request = self.handoff(dict(sources=["S001", "S003"]), "雪豹")
         self.key = community._PATTERN.search(request["message"])[0]
         self.mid = self.submit("参见 S001 首段，两组的观察方向相反，需追加样本。")
         self.observation = "两组的观察方向相反。"
-        self.spec = dict(title="条件差异", claim="两组现象一定可以推广。", test="另取样本核对。", options=None,
-                         evidence=[dict(source="S001", locator="首段", text=self.observation)])
+        self.spec = dict(
+            title="条件差异",
+            claim="两组现象一定可以推广。",
+            test="另取样本核对。",
+            options=None,
+            evidence=[dict(source="S001", locator="首段", text=self.observation)],
+        )
         self.lid = self.store.propose(self.pid, self.spec)["id"]
-        self.neutral = dict(claim="在本次样本中，两组结果可能不同。", evidence=[self.observation],
-                            rationale="去除确定性判断。", narrowing="只观察过本次样本，不外推。")
+        self.neutral = dict(
+            claim="在本次样本中，两组结果可能不同。",
+            evidence=[self.observation],
+            rationale="去除确定性判断。",
+            narrowing="只观察过本次样本，不外推。",
+        )
 
     def project(self):
         return self.store.get(self.pid)
@@ -40,21 +61,24 @@ class ScreeningTests(unittest.TestCase):
         ticket = desktop.reserve(self.store, self.pid, job)
         request = desktop.handle(self.store, self.pid, "launch", dict(ticket=ticket))["spawn"]
         agent = "fixture-" + ticket["task"]
-        desktop.handle(self.store, self.pid, "attach",
-                       dict(ticket=ticket, spawned=dict(agent_id=agent, nickname=name)))
+        desktop.handle(
+            self.store, self.pid, "attach", dict(ticket=ticket, spawned=dict(agent_id=agent, nickname=name))
+        )
         return ticket, agent, request
 
     def submit(self, body):
         with patch.dict(os.environ, CODEX_THREAD_ID=self.member):
-            return community.run(self.store, self.pid, self.key, "submit",
-                                 dict(title="一个观察", body=body, related="M001"))["id"]
+            return community.run(
+                self.store, self.pid, self.key, "submit", dict(title="一个观察", body=body, related="M001")
+            )["id"]
 
     def screen(self, decision="advance", mid=None, reason="回到原始记录核对范围。", **kwargs):
         if decision == "advance":
             kwargs.setdefault("lead", self.lid)
             kwargs.setdefault("version", 1)
-        return screening.screen(self.store, self.pid, mid or self.mid,
-                                dict(decision=decision, reason=reason, **kwargs))
+        return screening.screen(
+            self.store, self.pid, mid or self.mid, dict(decision=decision, reason=reason, **kwargs)
+        )
 
     def freeze(self, version=1, **changes):
         return screening.neutralize(self.store, self.pid, self.lid, version, dict(self.neutral, **changes))
@@ -73,14 +97,21 @@ class ScreeningTests(unittest.TestCase):
         task = self.project()["tasks"][ticket["task"]]
         answer = dict(summary="评议内容不要带入下一轮", verdict=verdict)
         if role == "mock-grader":
-            answer.update(scientific=4, technical=3, probability=.4)
+            answer.update(scientific=4, technical=3, probability=0.4)
         elif role == "librarian":
             answer.update(novelty="variant", citations=[dict(source="S002", locator="相关工作")])
         elif role == "auditor":
             answer.update(checks=dict.fromkeys(evidence.CHECKS, True))
+            if (self.project()["leads"][self.lid].get("card") or {}).get("confidence"):
+                self.assertIn("可信程度", request["message"])
+                answer["checks"]["confidence"] = True
         raw = dumps(dict(ticket=task["nonce"], tools_used=[], answer=answer))
-        result = desktop.handle(self.store, self.pid, "settle", dict(ticket=ticket, agent_id=agent,
-                                closed=dict(previous_status=dict(completed=raw))))
+        result = desktop.handle(
+            self.store,
+            self.pid,
+            "settle",
+            dict(ticket=ticket, agent_id=agent, closed=dict(previous_status=dict(completed=raw))),
+        )
         self.assertEqual(result["status"], "complete", result)
         return result["id"], request
 
@@ -107,20 +138,36 @@ class ScreeningTests(unittest.TestCase):
     def test_only_authentic_submissions_and_current_evidence_can_advance(self):
         comment = self.store.post(self.pid, "讨论意见", reply=self.mid)["id"]
         note = self.store.post(self.pid, "普通主题")["id"]
-        unrelated = self.store.propose(self.pid, dict(self.spec, supporting_sources=["S001"],
-            evidence=[dict(source="S003", locator="表", text="另一项观察")]))["id"]
+        unrelated = self.store.propose(
+            self.pid,
+            dict(
+                self.spec,
+                supporting_sources=["S001"],
+                evidence=[dict(source="S003", locator="表", text="另一项观察")],
+            ),
+        )["id"]
         before = self.project()
-        for changes in (dict(mid="M001"), dict(mid=comment), dict(mid=note), dict(lead=unrelated),
-                        dict(version=True), dict(version=2), dict(reason=" "), dict(target=note),
-                        dict(lead="HH-999"), dict(decision="endorse")):
+        for changes in (
+            dict(mid="M001"),
+            dict(mid=comment),
+            dict(mid=note),
+            dict(lead=unrelated),
+            dict(version=True),
+            dict(version=2),
+            dict(reason=" "),
+            dict(target=note),
+            dict(lead="HH-999"),
+            dict(decision="endorse"),
+        ):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.screen(**changes)
         self.assertEqual(before, self.project())
         with patch.object(community, "validate_live", wraps=community.validate_live) as verify:
             result = self.screen()
             verify.assert_called_once()
-        self.assertEqual((result["version"], result["author"], result["sources"]),
-                         (1, self.ticket["task"], ["S001"]))
+        self.assertEqual(
+            (result["version"], result["author"], result["sources"]), (1, self.ticket["task"], ["S001"])
+        )
         p = self.project()
         self.assertEqual(p["tasks"][self.ticket["task"]]["status"], "running")
         receipts.dependencies(self.store, p, messages=[self.mid])
@@ -145,8 +192,9 @@ class ScreeningTests(unittest.TestCase):
         self.assertTrue(all("history" not in r for r in result["history"]))
         self.assertEqual(self.project()["leads"][self.lid]["status"], "open")
         self.assertEqual(self.project()["leads"][self.lid]["decisions"], [])
-        self.assertEqual(p["leads"][self.lid]["neutralization"],
-                         self.project()["leads"][self.lid]["neutralization"])
+        self.assertEqual(
+            p["leads"][self.lid]["neutralization"], self.project()["leads"][self.lid]["neutralization"]
+        )
         self.screen()
         self.check()
         self.store.decide(self.pid, self.lid, 1, "hold", "人工决定", human=True)
@@ -165,7 +213,9 @@ class ScreeningTests(unittest.TestCase):
         fourth = self.submit("另一个原题")
         self.screen("merge", target=fourth)
         updated = next(m for m in self.project()["messages"] if m["id"] == third)["screening"]
-        self.assertEqual((updated["target"], updated["root"], updated["original_root"]), (second, fourth, self.mid))
+        self.assertEqual(
+            (updated["target"], updated["root"], updated["original_root"]), (second, fourth, self.mid)
+        )
         self.assertEqual(updated["at"], merged["at"])
         self.screen("reject")
         self.assertEqual(self.screen("hold", third)["history"][0]["root"], self.mid)
@@ -214,48 +264,197 @@ class ScreeningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "缺少原初筛版本"):
             self.check(p)
 
+    def test_no_fresh_research_after_wall_limit_but_allow_withdrawal_and_settlement(self):
+        self.screen()
+        before = self.project()
+        args = self.pid, self.lid, 1
+        with patch("hunchhive.engine.elapsed", return_value=600):
+            for operation in (
+                lambda: self.store.propose(self.pid, self.spec),
+                lambda: self.store.propose(self.pid, self.spec, lid=self.lid, version=1, reason="late"),
+                lambda: self.store.post(self.pid, "late"),
+                lambda: self.screen("reject"),
+                lambda: self.freeze(),
+                lambda: self.store.decide(*args, "nominate", "late"),
+                lambda: self.store.source(
+                    self.pid,
+                    dict(
+                        name="new",
+                        uri="urn:late",
+                        kind="record",
+                        status="active",
+                        access="public",
+                        version="1",
+                        verification="sample",
+                        license="fixture",
+                    ),
+                    b"late",
+                ),
+            ):
+                with self.assertRaisesRegex(ValueError, "时限"):
+                    operation()
+                self.assertEqual(before, self.project())
+            self.store.decide(*args, "hold", "researcher asks to pause", human=True)
+            self.assertTrue(presentation.snapshot(self.store)["projects"])
+            self.store.invalidate(self.pid, "S001", "withdrawn", "withdrawal")
+            self.store.pause(self.pid)
+            self.assertEqual(self.store.verify()["integrity"], "ok")
+
+    def test_no_leak_of_submitter_model_in_blind_inputs(self):
+        self.screen()
+        for text in ("此猜想由模型 fixture-model-42 提出。", "submitted by another investigator"):
+            with self.assertRaisesRegex(ValueError, "身份"):
+                self.freeze(claim=text)
+        who = self.handoff(dict(model="fixture-model-42", sources=["S001"]), "Peer")
+        with patch.dict(os.environ, CODEX_THREAD_ID=who[1]):
+            extra = community.run(
+                self.store,
+                self.pid,
+                community._PATTERN.search(who[2]["message"])[0],
+                "submit",
+                dict(title="Another analysis", body="S001 verified"),
+            )["id"]
+        self.screen(mid=extra)
+        with self.assertRaisesRegex(ValueError, "身份"):
+            self.freeze(claim="本研究由 FIXTURE-model-42 完成。")
+        self.freeze(claim="两组分别测试 fixture-model-42 和另一个模型。")
+
+    def test_missing_evidence_confidence_must_not_pass_as_significance(self):
+        claim = "观察结果可能只适用于当前两组。"
+        card = dict(
+            id=self.lid,
+            title=self.spec["title"],
+            kind="conjecture",
+            status="candidate",
+            chapter="检验",
+            summary=[claim],
+            significance="若成立，将改变比较方法。",
+            evidence=[dict(title="初始观察", body=[self.observation])],
+            limitations=[],
+            followups=[dict(question="怎样排除替代解释？", body="另找材料")],
+            disclosure="",
+            references=[],
+            data=[dict(title="记录", url="https://example.invalid/1", body="首段")],
+            figures=[],
+        )
+        spec = dict(self.spec, claim=claim, card=card)
+        self.store.propose(self.pid, spec, lid=self.lid, version=1, reason="补入原始观察")
+        self.screen(version=2)
+        self.freeze(version=2)
+        with self.assertRaisesRegex(ValueError, "证据支持程度"):
+            self.check()
+        for c in ({"support": "正文只谈意义"}, {"support": "待核", "uncertainty": "待核"}):
+            with self.assertRaises(ValueError):
+                self.store.propose(
+                    self.pid,
+                    dict(spec, card=dict(card, confidence=c)),
+                    lid=self.lid,
+                    version=2,
+                    reason="无效改稿",
+                )
+
     def test_nomination_human_decisions_and_both_publication_checks(self):
         self.screen()
         self.freeze()
-        raw = dumps(dict(ticket=self.project()["tasks"][self.ticket["task"]]["nonce"],
-                         tools_used=[], answer=dict(summary="已提交观察", next="复核材料", posts=[])))
-        result = desktop.handle(self.store, self.pid, "settle", dict(ticket=self.ticket, agent_id=self.member,
-                                closed=dict(previous_status=dict(completed=raw))))
+        raw = dumps(
+            dict(
+                ticket=self.project()["tasks"][self.ticket["task"]]["nonce"],
+                tools_used=[],
+                answer=dict(summary="已提交观察", next="复核材料", posts=[]),
+            )
+        )
+        result = desktop.handle(
+            self.store,
+            self.pid,
+            "settle",
+            dict(ticket=self.ticket, agent_id=self.member, closed=dict(previous_status=dict(completed=raw))),
+        )
         self.assertEqual(result["status"], "complete")
         claim, falsifier = "在这两组内可能存在差异。", "更多观察方向一致则撤销。"
-        card = dict(id=self.lid, title=self.spec["title"], kind="conjecture", status="candidate", chapter="比较",
-                    summary=[claim], significance="可检验差异", evidence=[dict(title="观察", body=[self.observation])],
-                    limitations=[], followups=[dict(question=self.spec["test"], body=falsifier)], disclosure="",
-                    references=[], data=[dict(title="记录", url="https://example.invalid/1", body="首段")], figures=[])
-        version = dict(self.spec, claim=claim, card=card, falsifier=falsifier, rationale="本地检查即可",
-                       options=[dict(name="核查", gpus=0, gpu_hours=0, hours=1, assets=[], sufficient=True)])
+        card = dict(
+            id=self.lid,
+            title=self.spec["title"],
+            kind="conjecture",
+            status="candidate",
+            chapter="比较",
+            confidence=dict(support="样本很少，目前只有微弱支持。", uncertainty="两组可能共用同一来源，需独立重复。"),
+            summary=[claim],
+            significance="可检验差异",
+            evidence=[dict(title="观察", body=[self.observation])],
+            limitations=[],
+            followups=[dict(question=self.spec["test"], body=falsifier)],
+            disclosure="",
+            references=[],
+            data=[dict(title="记录", url="https://example.invalid/1", body="首段")],
+            figures=[],
+        )
+        version = dict(
+            self.spec,
+            claim=claim,
+            card=card,
+            falsifier=falsifier,
+            rationale="本地检查即可",
+            options=[dict(name="核查", gpus=0, gpu_hours=0, hours=1, assets=[], sufficient=True)],
+        )
         self.store.propose(self.pid, version, lid=self.lid, version=1, reason="撤销推广并补上原始依据")
         self.screen(version=2)
         self.freeze(version=2)
         self.review("librarian", version=2, sources=["S002"])
-        self.review("peer-reviewer", version=2)
-        self.review("auditor", version=2)
+        self.review("peer-reviewer", version=2, messages=[self.mid])
+        self.review("auditor", version=2, messages=[self.mid])
         self.review(version=2)
         self.review(version=2)
         args = self.pid, self.lid, 2
+        with self.assertRaisesRegex(ValueError, "另开上下文"):
+            self.store.decide(*args, "nominate", "这两份是讨论")
+        self.review("peer-reviewer", version=2)
+        with self.assertRaisesRegex(ValueError, "auditor"):
+            self.store.decide(*args, "nominate", "另需真正的核稿")
+        audit, _ = self.review("auditor", version=2)
+        p = self.project()
+        p["tasks"][audit]["tool_policy"] = "open"
+        with self.assertRaisesRegex(ValueError, "无法核实"):
+            self.check(p)
+        slate = selection.snapshot(self.project()["leads"][self.lid], project=self.project())
+        self.assertEqual(len(slate["reviews"]), 7)
+        self.assertEqual(len(slate["separate_context_reviews"]), 5)
+        audited = deepcopy(self.project()["leads"][self.lid])
+        for opinion in audited["reviews"]:
+            if opinion["role"] == "auditor":
+                opinion["answer"]["checks"].pop("confidence", None)
+        self.assertIn("confidence", str(evidence.editorial_issues(audited)))
+        with patch("hunchhive.engine.elapsed", return_value=600):
+            with self.assertRaisesRegex(ValueError, "时限"):
+                self.store.decide(*args, "nominate", "已经超时")
         nominated = self.store.decide(*args, "nominate", "复核通过")
         self.assertEqual(nominated["status"], "candidate")
         with self.assertRaises(ValueError):
             self.store.decide(*args, "endorse", "自动采纳")
         self.screen("reject")
         self.assertEqual(self.project()["leads"][self.lid]["status"], "candidate")
+        board = presentation.snapshot(self.store)["projects"][0]["leads"][0]
+        self.assertEqual(board["status"], "needs_recheck")
+        self.assertIsNone(board["card"])
         with self.assertRaisesRegex(ValueError, "初筛决定"):
             self.store.decide(*args, "endorse", "已阅", human=True)
         with self.assertRaisesRegex(ValueError, "初筛决定"):
             presentation.publishable(self.store, self.project())
         self.screen(version=2)
-        self.store.decide(*args, "endorse", "已阅", human=True)
+        with patch("hunchhive.engine.elapsed", return_value=600):
+            self.store.decide(*args, "endorse", "已阅", human=True)
         with self.assertRaisesRegex(ValueError, "直接实验"):
             self.store.decide(*args, "finding", "没有实验", human=True)
         with patch.object(screening, "check_candidate", wraps=screening.check_candidate) as check:
-            edition = presentation.export(self.store, self.pid, self.store.path / "fixture-edition", "catalog")
+            edition = presentation.export(
+                self.store, self.pid, self.store.path / "fixture-edition", "catalog"
+            )
             self.assertTrue(edition.is_file())
             self.assertEqual(check.call_count, 2)
+            page = (edition.parent / "HH-001.html").read_text()
+            self.assertIn("现有证据支持到什么程度", page)
+            self.assertIn("样本很少，目前只有微弱支持。", page)
+            self.assertIn("两组可能共用同一来源，需独立重复。", page)
+            self.assertNotIn("评议内容不要带入下一轮", page)
         self.screen("hold")
         self.assertEqual(self.project()["leads"][self.lid]["status"], "endorsed")
         with self.assertRaisesRegex(ValueError, "初筛决定"):
@@ -267,9 +466,16 @@ class ScreeningTests(unittest.TestCase):
         self.screen()
         with self.assertRaises(ValueError):
             screening.blind_packet(self.project()["leads"][self.lid])
-        for data in (dict(claim=self.spec["claim"]), dict(evidence=[]), dict(evidence=["a", "b"]),
-                     dict(evidence=[dict(text="正文")]), dict(rationale=" "), dict(narrowing="\u200b"),
-                     dict(messages=[self.mid]), dict(version=True)):
+        for data in (
+            dict(claim=self.spec["claim"]),
+            dict(evidence=[]),
+            dict(evidence=["a", "b"]),
+            dict(evidence=[dict(text="正文")]),
+            dict(rationale=" "),
+            dict(narrowing="\u200b"),
+            dict(messages=[self.mid]),
+            dict(version=True),
+        ):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 self.freeze(**data)
         self.freeze()
@@ -291,10 +497,16 @@ class ScreeningTests(unittest.TestCase):
             self.freeze(claim="临时换一个主张")
 
     def test_neutral_evidence_keeps_preregistered_readings_on_their_own_rows(self):
-        spec = dict(self.spec, evidence=[dict(source="S001", locator="首段", text="首组有 17 行一致。"),
-                                        dict(source="S001", locator="末段", text="末组有 23 行一致。")],
-                    measurements=[dict(metric="一致", scope="首组", unit="行", denominator=None,
-                                       value=17, tolerance=0, evidence=0)])
+        spec = dict(
+            self.spec,
+            evidence=[
+                dict(source="S001", locator="首段", text="首组有 17 行一致。"),
+                dict(source="S001", locator="末段", text="末组有 23 行一致。"),
+            ],
+            measurements=[
+                dict(metric="一致", scope="首组", unit="行", denominator=None, value=17, tolerance=0, evidence=0)
+            ],
+        )
         self.store.propose(self.pid, spec, lid=self.lid, version=1, reason="补充观察")
         self.screen(version=2)
         with self.assertRaisesRegex(ValueError, "预登记值"):
@@ -311,9 +523,13 @@ class ScreeningTests(unittest.TestCase):
                 p["tasks"].pop("T0002", None)
                 lead.update(grades=[], reviews=[])
                 if scenario in ("pending", "blind_check"):
-                    p["tasks"]["T0002"] = dict(lead=self.lid, version=1, status="running",
+                    p["tasks"]["T0002"] = dict(
+                        lead=self.lid,
+                        version=1,
+                        status="running",
                         role="mock-grader" if scenario == "pending" else "peer-reviewer",
-                        job=dict(blind_check=scenario == "blind_check"))
+                        job=dict(blind_check=scenario == "blind_check"),
+                    )
                 elif scenario == "grade":
                     lead["grades"].append({"task": "T0002"})
                 else:
@@ -332,9 +548,22 @@ class ScreeningTests(unittest.TestCase):
         self.screen()
         self.review("peer-reviewer")
         before = self.project()
-        for value in (secret, secret[:6] + " " + secret[6:], opinion, "评议内容不要带入下一轮",
-                      "雪\u200b豹", self.member, "T0001", "Ｍ００２", "评分：5", "盲评员同意",
-                      "author: Someone", "给定 verdict=support", '{"score": 5}', "强烈推荐"):
+        for value in (
+            secret,
+            secret[:6] + " " + secret[6:],
+            opinion,
+            "评议内容不要带入下一轮",
+            "雪\u200b豹",
+            self.member,
+            "T0001",
+            "Ｍ００２",
+            "评分：5",
+            "盲评员同意",
+            "author: Someone",
+            "给定 verdict=support",
+            '{"score": 5}',
+            "强烈推荐",
+        ):
             for key in ("claim", "evidence"):
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError) as err:
                     self.freeze(**{key: value if key == "claim" else ["观察。" + value]})
@@ -376,8 +605,15 @@ class ScreeningTests(unittest.TestCase):
         for request in (a, b, c):
             self.assertIs(request["fork_context"], False)
             self.assertEqual(json.loads(request["message"].rsplit("\n\n", 1)[1]), expected)
-            for forbidden in ("雪豹", "公开讨论标记", "定向通信标记", "评议内容不要带入下一轮",
-                              self.neutral["narrowing"], self.neutral["rationale"], self.spec["claim"]):
+            for forbidden in (
+                "雪豹",
+                "公开讨论标记",
+                "定向通信标记",
+                "评议内容不要带入下一轮",
+                self.neutral["narrowing"],
+                self.neutral["rationale"],
+                self.spec["claim"],
+            ):
                 self.assertNotIn(forbidden, request["message"])
         p = self.project()
         self.check(p)
@@ -391,8 +627,13 @@ class ScreeningTests(unittest.TestCase):
         self.assertNotIn("定向通信标记", dumps(presentation.snapshot(self.store)))
         snap["neutralization"]["evidence"].clear()
         self.assertEqual(screening.blind_packet(lead), expected)
-        for update in (dict(thread=self.member), dict(read_posts=[self.mid]), dict(live=True),
-                       dict(job=dict(messages=[self.mid])), dict(fork_context=True)):
+        for update in (
+            dict(thread=self.member),
+            dict(read_posts=[self.mid]),
+            dict(live=True),
+            dict(job=dict(messages=[self.mid])),
+            dict(fork_context=True),
+        ):
             altered = deepcopy(p)
             altered["tasks"][first].update(update)
             with self.subTest(update=update), self.assertRaisesRegex(ValueError, "讨论"):

@@ -168,7 +168,7 @@ def _block(value):
 def validate_card(card: dict) -> None:
     """Raise ValueError at the first invalid field, before creating any output."""
     _record(card, "id chapter title kind status significance summary evidence limitations "
-            "followups references data disclosure figures", "card", (*_SECTIONS, "article_title", "followup_intro"))
+            "followups references data disclosure figures", "card", (*_SECTIONS, "article_title", "followup_intro", "confidence"))
     if "article_title" in card:
         _text(card["article_title"], "article_title")
     for key in ("id", "chapter", "title", "kind", "status"):
@@ -201,6 +201,13 @@ def validate_card(card: dict) -> None:
                    and int(number) <= len(card["references"]), path, "引文编号没有对应的参考文献")
 
     prose(card["significance"], "significance")
+    if "confidence" in card:
+        confidence = card["confidence"]
+        _record(confidence, "support uncertainty", "confidence")
+        for key in ("support","uncertainty"):
+            prose(confidence[key], "confidence."+key)
+        parts = [card["significance"], confidence["support"], confidence["uncertainty"]]
+        _check(len({s.strip() for s in parts}) == 3, "confidence", "请分开说明意义、证据支持程度和不确定性")
     if "followup_intro" in card:
         _check(bool(card["followups"]), "followup_intro", "引导段须与后续问题对应")
         prose(card["followup_intro"], "followup_intro")
@@ -605,11 +612,17 @@ def _entry(card, n, chapter, pager, timestamp, related, identifier):
                     f'<h3>{escape(label)}</h3></summary><div>{content(block, key)}</div></details>')
         return f'<section class="extra" id="{key}">{heading}{content(block, key)}</section>'
 
+    confidence = ""
+    if card.get("confidence"):
+        # Only use the reviewed text bound to this manuscript, never raw replies.
+        c = card["confidence"]
+        confidence = ('<details class="meaning" open><summary><h2>现有证据支持到什么程度</h2></summary>'
+                      f'<p>{cite(c["support"])}</p><p><strong>主要不确定性</strong>　{cite(c["uncertainty"])}</p></details>')
     body = [f"""<section id="summary"><h1>{_headline(card.get('article_title', card['title']))}</h1>
 <p class="notice">{_STATUS[card['status']]}　·　{escape(identifier)}</p>
 {extra('prologue')}{extra('outcome')}
 <details class="meaning" open><summary><h2>若成立，有何意义</h2></summary>
-<p>{cite(card['significance'])}</p></details>
+<p>{cite(card['significance'])}</p></details>{confidence}
 <div class="abstract"><h2 class="sr">摘要</h2>{prose(card['summary'], 'summary')}</div></section>"""]
     if card["evidence"]:
         sections["evidence"] = "支持证据"

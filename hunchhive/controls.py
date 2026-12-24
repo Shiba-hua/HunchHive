@@ -85,6 +85,8 @@ def _record_opinion(lead, receipt):
 def external_review(store, pid, lid, version, result):
     with store.transaction() as db:
         p = store.read(db, pid)
+        from .engine import require_time
+        require_time(p)
         lead = field(p["leads"], lid)
         require(type(version) is int and lead["version"] == version and lead["status"] != "invalid",
                 "外审版本已失效")

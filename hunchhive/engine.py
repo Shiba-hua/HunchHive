@@ -50,6 +50,13 @@ def elapsed(p):
     return t
 
 
+def require_time(p):
+    """New research requires a live clock. Reading, withdrawal and cleanup stay available."""
+    if "community" in p:
+        require(p["status"] == "running", "请在调查进行时继续研究")
+        require(elapsed(p) < 60 * p["budget"]["max_minutes"], "调查时限已到")
+
+
 def active(p):
     return [t for t in p["tasks"].values() if t["status"] in ACTIVE]
 
@@ -233,6 +240,7 @@ class Hive(Store):
             require(p["status"] != "closed" or meta["status"] in INVALID, "项目已结束")
             if meta["status"] not in INVALID:
                 from . import community
+                require_time(p)
                 community.check_material(db, raw, view, meta)
             index = rights.Index(db)
             parents = distinct(meta.get("parents", []))
@@ -299,6 +307,7 @@ class Hive(Store):
         with self.transaction() as db:
             p = self.read(db, pid)
             require(p["status"] == "running", "请在调查进行时提交线索")
+            require_time(p)
             refs = []
             for item in spec["evidence"]:
                 schema(item, "source locator text", "kind")
@@ -369,6 +378,8 @@ class Hive(Store):
                  title=None,category=None,kind=None,authored=None,opening=False,related=None,
                  submission=False,live=None):
         pid=p["id"]
+        if not opening and not human:
+            require_time(p)
         author = "研究者" if human else "Codex"
         ids = set(distinct(sources or []))
         if live is not None:
@@ -435,6 +446,7 @@ class Hive(Store):
         with self.transaction() as db:
             src, dst = self.read(db, pid), self.read(db, target)
             require(dst["status"] == "running", "接收方未在调查")
+            require_time(dst)
             index = Index(db)
             index.verify_inputs(pid, [sid], store=self)
             mapping = {}
@@ -481,6 +493,7 @@ class Hive(Store):
         require(main != other, "不能与自身合并")
         with self.transaction() as db:
             p = self.read(db, pid)
+            require_time(p)
             left, right = (field(p["leads"], l, "线索") for l in (main, other))
             if undo:
                 require(right.get("merged_into") == main, "没有这项合并")
@@ -504,6 +517,8 @@ class Hive(Store):
             p = self.read(db, pid)
             lead = field(p["leads"], lid, "线索")
             require(lead["version"] == version and not lead.get("merged_into"), "版本已改变或线索已合并")
+            if action == "nominate":
+                require_time(p)
             if "community" in p and action != "nominate":
                 require(human is True,"正式研究委托中仅研究者可采纳、搁置、否决或重开，初筛使用 screen")
             require(lead["status"] != "invalid" or (action == "reopen" and human and lead.get("human_hold")),

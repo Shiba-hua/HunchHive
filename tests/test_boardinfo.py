@@ -409,6 +409,29 @@ DISPATCH_CHECKS = r"""
 
 @unittest.skipUnless(TEST_BROWSER, "未指定本地 Chromium 浏览器")
 class BoardBrowserCase(unittest.TestCase):
+    def test_separate_context_is_not_unconditionally_reported_as_independent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            hive,pid,*_=open_study(root)
+            data=snapshot(hive)
+            lead=data["projects"][0]["leads"][0]
+            statuses=["discussion","discussion","separate_context","unverified"]
+            reviews=[dict(task=f"T{i:04d}",role="auditor",summary="审查记录",verdict="support")
+                     for i in range(1,5)]
+            lead["reviews"]=reviews
+            sel=lead["selection"]
+            sel.update(independence={r["task"]:dict(status=s,reason="请核实信息来源") for r,s in zip(reviews,statuses)},
+                       independent_reviews=[],reviews=reviews)
+            sel["evidence_quality"]["checks"]=reviews
+            lead["decisions"]=[dict(action="nominate",at=STAMP,selection=sel,reason="仅测试界面")]
+            self.check_board(root,pid,data,r"""
+              go("leads",{lead:lead.id});
+              shows("核查意见 4 份","讨论意见 2 份","另开上下文 1 份","无法核实 1 份",
+                    "请核实信息来源","保留当时的 4 份评议","无法据此证明底层访问隔离");
+              assert(!main.textContent.includes("独立核查 4 份"), "Counted discussion as independent");
+              assert(!main.textContent.includes("保留当时的 0 份核查"), "Lost review history");
+            """)
+
     def check_board(self, root, project_id, data, checks, *, width=1100):
         page = export_board(data, root / "board")
         script = exercise_script(checks)

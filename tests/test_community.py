@@ -177,6 +177,46 @@ class CommunityTests(unittest.TestCase):
         self.assertFalse(self.project()["tasks"][self.b["task"]]["valid"])
         self.assertTrue(self.member(self.c, "topics"))
 
+    def test_mail_cannot_cancel_a_valid_settlement_or_prior_public_observation(self):
+        observation = "the result previously published in public"
+        prior = self.member(self.b, "post", dict(title="Already public", body=observation))
+        self.member(self.b, "send", dict(to=self.a["task"], body=observation))
+        self.member(self.b, "send", dict(to=self.a["task"], body="ok"))
+        self.assertEqual(len(self.member(self.a, "inbox")), 2)
+        self.member(self.a, "read", prior["id"])
+        self.member(self.a, "submit", dict(title="Repeat analysis", body=observation))
+        for person, mail in (
+            (self.a, "ok"),
+            (self.b, "complete"),
+            (self.c, "unchanged summary with no private material"),
+        ):
+            sender = self.c if person != self.c else None
+            if sender:
+                self.member(sender, "send", dict(to=person["task"], body=mail))
+            else:
+                community.host(self.s, self.pid, person["task"], mail)
+            before = len(self.project()["messages"])
+            result = self.finish(
+                person,
+                observation if person == self.a else "unchanged summary with no private material",
+                [dict(title="independent thought", body="test")],
+            )
+            self.assertEqual(result["status"], "complete")
+            self.assertEqual(len(self.project()["messages"]), before + 1)
+        self.assertEqual(self.s.verify()["integrity"], "ok")
+
+    def test_recipient_content_only_and_not_reply_routing(self):
+        self.member(self.b, "send", dict(to=self.a["task"], body="M001"))
+        self.member(self.a, "inbox")
+        self.member(self.a, "post", dict(reply="M001", body="ordinary comment"))
+        secret = "A distinctive private instruction"
+        self.member(self.b, "send", dict(to=self.a["task"], body=secret))
+        self.member(self.a, "inbox")
+        with self.assertRaisesRegex(ValueError, "私信"):
+            self.member(self.a, "post", dict(reply="M001", body="I quote " + secret))
+        self.assertEqual(self.finish(self.a, summary=secret)["status"], "failed")
+        self.assertNotIn(secret, dumps(presentation.snapshot(self.s)))
+
     def test_reject_invitation_keep_sources_post_and_submit(self):
         m = community.host(self.s, self.pid, self.a["task"], "Please pursue a different direction")
         self.member(self.a, "reply", dict(mail=m["mail"], decision="decline", body="I will continue my line"))

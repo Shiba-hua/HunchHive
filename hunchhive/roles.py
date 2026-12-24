@@ -84,6 +84,10 @@ def prompt(role, material):
             fmt += ("另加 measurements 数组。每项按 targets 原样复制 metric、scope、unit，独立计算数值 value 和整数分母 denominator。没有分母的量填 null。"
                     "无法复算时用空数组。这里的 support 只能表示完成复算，不能代表赞成未展示的原判断。")
         if role == "auditor":
+            if (material.get("draft") or {}).get("confidence"):
+                fmt += ("在 checks 另加布尔值 confidence。逐项核对稿件给出的可信程度、支持理由与主要不确定性。"
+                        "不能把条件意义当作成立证据，不能照抄内部回复或隐去反证。"
+                        "如引用主观评估，须明确性质与校准限制。证据不支持时填 false。")
             fmt += ("逐项判断稿件标题、核心主张、证据与出处、可能推翻的条件、数值覆盖和实验披露。"
                     "重点查找正文中没有列入核对计划的测量、误标为推导的经验判断和无直接证据的结果。"
                     "全部核实或确实不适用的项目才填 true，未核实或不一致的填 false 并说明原因。")
@@ -118,7 +122,7 @@ def validate(role, answer, sources=()):
         require(isinstance(answer["resolutions"], dict) and all(
             type(v) is bool for v in answer["resolutions"].values()), "修订核查须为逐项布尔值")
     if "checks" in answer:
-        schema(answer["checks"], " ".join(evidence.CHECKS))
+        schema(answer["checks"], " ".join(evidence.CHECKS), "confidence")
         require(all(type(v) is bool for v in answer["checks"].values()), "逐项核查必须使用布尔值")
     string(answer["summary"], "意见")
     if role in OBSERVERS:

@@ -118,6 +118,9 @@ def change(store, pid, mid, action, reason, *, human=False):
     require(type(human) is bool and action in ("close", "reopen"), "无效的讨论操作")
     with store.transaction() as db:
         p = store.read(db, pid)
+        if not human:
+            from .engine import require_time
+            require_time(p)
         m = root(p, mid)
         require(m["id"] == mid, "请使用主帖编号")
         state = "open" if action == "reopen" else "closed"

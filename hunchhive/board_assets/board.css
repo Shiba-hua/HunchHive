@@ -572,6 +572,19 @@ th, td { padding: 5px 7px; border-bottom: 1px solid var(--rule); text-align: sta
 .post-body { margin-top: 12px; font: 17px/1.78 var(--serif); }
 .post-body .prose { max-width: none; }
 .commission-label { display: block; margin-bottom: 3px; font: 650 14px/1.65 var(--ui); }
+.commission-budget { font: 14px/1.65 var(--ui); }
+.commission-budget dl {
+  display: grid;
+  grid-template-columns: minmax(7em, max-content) minmax(0, 1fr);
+  gap: 3px 16px;
+  margin: 0 0 4px;
+}
+.commission-budget dt { color: var(--muted); }
+.commission-budget dd { margin: 0; overflow-wrap: anywhere; }
+.commission-budget details { margin: 6px 0 18px; font-size: 12px; }
+.commission-budget summary { width: fit-content; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.commission-budget summary::marker { content: ""; }
+.commission-budget code { display: block; overflow-wrap: anywhere; white-space: pre-wrap; margin-top: 5px; }
 .post-body .prose .commission-label + code { background: none; padding: 0; }
 .post-body > * + * { margin-top: .65em; }
 .post-body .hh-math.hh-block { margin: .65em auto; }

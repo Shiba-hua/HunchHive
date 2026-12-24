@@ -28,6 +28,8 @@ print(index)
 
 ## 卡片字段
 
+共享委托的正式候选在摘要前保留两项判断。`significance` 说明假如成立会改变什么。`confidence.support` 说明目前有多大把握和依据，`confidence.uncertainty` 说明什么仍不能排除。二者使用面向读者的中文正文，写入送审版本。只有逐项审计明确通过了 `checks.confidence` 才能提名。评审回执、私信和未经审核的数值不会自动复制到文章。历史重构与旧版卡片保持兼容。
+
 `validate_card(card)` 校验一篇，成功返回 `None`，失败抛出 `ValueError`。`render_catalog(cards, dest, *, title="HunchHive", timestamp="")` 还会在写入前检查编号重复。输入为纯文本。行内公式用 `\(...\)`，独立公式用 `\[...\]`，写入 JSON 时将反斜杠转义为 `\\`。HTML 标签作为文字显示。正文、图注和来源说明中的 `[1]`、`[2]` 对应该篇参考文献列表，从 1 起算。链接必须是无登录信息的绝对 HTTPS 地址。校验不联网，也不能判断文献是否支持主张。
 
 | 必填键 | 内容 |

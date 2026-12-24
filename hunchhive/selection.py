@@ -59,6 +59,9 @@ def snapshot(lead, *, project=None):
     if community:
         details["reviews"] = reviews
         details["independence"] = {r["task"]: independence(project, r) for r in reviews}
+        details["separate_context_reviews"] = [
+            r["task"] for r in reviews if details["independence"][r["task"]]["status"] == "separate_context"
+        ]
         details["submissions"] = sorted(lead.get("submissions", {}))
         details["neutralization"] = lead.get("neutralization")
     return deepcopy({
@@ -150,6 +153,8 @@ def record_audit(store, pid, lid, version, payload):
             and len(tasks) == len(set(tasks)), "须给出不重复的复查任务编号")
     with store.transaction() as db:
         project = store.read(db, pid)
+        from .engine import require_time
+        require_time(project)
         lead = _target(project, lid, version)
         grades = _grades(lead)
         require(2 <= len(grades) <= 3, "受控抽查须有本版本的初始盲评")

@@ -15,7 +15,7 @@ const statuses = {
   pending: "待处理", queued: "排队中", planned: "待启动", ready: "就绪",
   paused: "已暂停", deferred: "已搁置", stopped: "已停止",
   completed: "已完成", done: "已完成", accepted: "已采纳", endorsed: "已采纳",
-  candidate: "候选", rejected: "已否决", duplicate: "重复", abandoned: "已放弃",
+  candidate: "候选", needs_recheck: "须重新核实", rejected: "已否决", duplicate: "重复", abandoned: "已放弃",
   finding: "发现", historical: "历史研究重构", verified: "已核查",
   available: "可用", failed: "失败", blocked: "受阻",
   cancelled: "已取消", canceled: "已取消", withdrawn: "已撤回", retracted: "已撤稿",
@@ -866,6 +866,33 @@ function topicIndex(ctx, topics) {
   return content;
 }
 
+function commissionBudget(raw) {
+  let data;
+  try { data = JSON.parse(raw); } catch { return null; }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const names = {
+    max_workers: ["并发成员", " 人"], max_calls: ["调用上限", " 次"], max_minutes: ["运行时间", " 分钟"],
+    max_gpus: ["并用 GPU", " 卡"], max_gpu_hours: ["累计用量", " 卡时"],
+    gpus: ["并用 GPU", " 卡"], gpu_hours: ["可用卡时", " 卡时"], hours: ["验证时间", " 小时"],
+    assets: ["可用材料和设备", ""], model_limits: ["各型号调用上限", ""],
+  };
+  const pairs = Object.entries(data);
+  if (!pairs.length || !pairs.every(([k]) => Object.hasOwn(names,k))) return null;
+  const group = node("div", "commission-budget");
+  const terms = node("dl");
+  for (const [key, val] of pairs) {
+    const [title, unit] = names[key];
+    const value = val == null ? "尚未确认" : Array.isArray(val) ? val.join("、") || "无" :
+      typeof val === "object" ? Object.entries(val).map(([k,v]) => k + " " + v + " 次").join("、") :
+      String(val) + unit;
+    terms.append(node("dt", "", title), node("dd", "", value));
+  }
+  const original = node("details");
+  original.append(node("summary", "", "查看原始额度"), node("code", "", raw));
+  group.append(terms,original);
+  return group;
+}
+
 function postBody(post) {
   const body = node("div", "post-body");
   if (post.valid === false) {
@@ -889,7 +916,12 @@ function postBody(post) {
         if (section) {
           paragraph.append(node("strong", "commission-label", section[1]));
           const value = part.slice(section[0].length);
-          paragraph.append(value.startsWith("{") ? node("code", "", value) : value);
+          const budget = value.startsWith("{") && ["调查上限","后续验证条件"].includes(section[1]) ?
+            commissionBudget(value) : null;
+          if (budget) {
+            body.append(budget);
+            paragraph = null;
+          } else paragraph.append(value);
           continue;
         }
       }
@@ -1212,6 +1244,10 @@ function cardView(card) {
   if (card.title) content.append(node("h3", "card-title", card.title));
   if (card.significance) {
     content.append(node("h4", "", "若成立有何意义"), node("p", "prose", card.significance));
+    if (card.confidence) {
+      content.append(node("h4", "", "现有证据支持到什么程度"), node("p", "prose", card.confidence.support),
+        node("h4", "", "主要不确定性"), node("p", "prose", card.confidence.uncertainty));
+    }
   }
   if (list(card.summary).length) content.append(node("h4", "", "摘要"));
   paragraphs(content, card.summary);
@@ -1331,6 +1367,7 @@ function decisionPanel(project, lead) {
 
 function reviewPanel(project, lead) {
   const review = pane("评审记录");
+  if (lead.recheck_reason) review.append(node("p", "prose", lead.recheck_reason));
   entryList(review, list(lead.reviews), (item) => {
     const row = node("li", "record review");
     const head = node("div", "record-head");
@@ -1347,6 +1384,11 @@ function reviewPanel(project, lead) {
     if (task) {
       const meta = node("div", "record-meta");
       labeled(meta, "评审任务", taskLink(project, task));
+      const boundary = lead.selection?.independence?.[task];
+      if (boundary) {
+        const names = {discussion:"讨论意见", separate_context:"另开上下文", unverified:"无法核实"};
+        labeled(meta, "信息条件", known(names, boundary.status) + " · " + boundary.reason);
+      }
       row.append(meta);
     }
     return row;
@@ -1386,11 +1428,18 @@ function selectionView(lead) {
   line("新颖性", list(snapshot.novelty).map(g => known(names, g.answer.novelty)).join("、"));
   const q = snapshot.evidence_quality;
   if (q) {
-    line("证据质量", "原始依据 " + list(q.evidence).length + " 项 · 独立核查 " +
+    line("证据质量", "原始依据 " + list(q.evidence).length + " 项 · 核查意见 " +
       list(q.checks).length + " 份 · 本版异议 " + (list(q.contrary).length + list(q.external_challenges).length) +
       " 项 · 旧版未结 " + list(snapshot.prior_issues).filter(item => !item.resolved).length +
       " 项 · 关联限制 " + (list(snapshot.related_holds).length + list(snapshot.related_objections).length) + " 项");
     for (const check of list(q.contrary)) section.append(node("p", "prose", check.task + " · " + check.answer.summary));
+    if (snapshot.independence) {
+      const byContext = list(q.checks).map(r => snapshot.independence[r.task]?.status || "unverified");
+      const number = key => byContext.filter(v => v === key).length;
+      line("核查的信息条件", "讨论意见 " + number("discussion") + " 份 · 另开上下文 " +
+        number("separate_context") + " 份 · 无法核实 " + number("unverified") + " 份");
+      section.append(node("p", "prose", "另开上下文仅说明会话记录分离，无法据此证明底层访问隔离或判断相互独立。"));
+    }
   }
   for (const hold of list(snapshot.related_holds)) line("研究者决定", hold);
   for (const conflict of list(snapshot.related_objections)) line("关联异议", conflict);
@@ -1403,7 +1452,8 @@ function selectionView(lead) {
     line("原外审 " + record.review_id, record.disposition.reason);
   for (const review of list(snapshot.human_appraisals))
     line("研究者评价", review.rationale);
-  if (data) line("遴选时记录", data.id + " · v" + data.version + " · 保留当时的 " + list(data.independent_reviews).length + " 份核查");
+  if (data) line("遴选时记录", data.id + " · v" + data.version + " · 保留当时的 " +
+    list(data.reviews ?? data.independent_reviews).length + " 份评议（含查新、评分等）");
   return section;
 }
 

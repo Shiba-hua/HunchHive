@@ -76,6 +76,13 @@ def _lead(lead, *, project=None):
                 decisions=lead["decisions"], grades=lead["grades"], selection=selection.snapshot(lead, project=project),
                 history=[{k: h[k] for k in ("version", "status", "title", "reason")} for h in lead["history"]],
                 resource_notes=resource_notes, resources="\n".join(filter(None, notes)))
+    if project and "community" in project and lead["status"] in PRESENTABLE:
+        try:
+            screening.check_candidate(project,lead)
+        except ValueError as exc:
+            # The decision itself is historic. Don't present the superseded
+            # candidate as a current recommendation when its screening changed.
+            item.update(status="needs_recheck", card=None, recheck_reason=str(exc))
     for opinion in lead["external"]:
         item["reviews"].append({"role": opinion["provider"],
                                 "summary": opinion.get("text") or opinion["status"]})

@@ -79,6 +79,8 @@ INDEX = forum.COMMON + r"""
     assert(one(".main-post .post-body").textContent.includes(study.question), "Missing original question");
     assert(many(".main-post .commission-label").length === 4, "Commission sections not distinguished");
     shows("我怀疑是先取整再分组造成的", "请列出可复算的反例", "max_minutes", '"hours": 2');
+    shows("并发成员", "6 次", "20 分钟", "2 小时", "查看原始额度");
+    assert(many(".commission-budget details:not([open])").length === 2, "Budget JSON must start collapsed");
     assert(one(".reply .post-live") && !one(".main-post .post-live"), "Live attribution");
     assert(many(".related-topics a").length === 2 && many(".reply").length === 1, "Wrong backlinks");
     await follow(one('.related-topics [href*="thread=M003"]'));
