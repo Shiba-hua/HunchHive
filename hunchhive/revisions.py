@@ -97,7 +97,8 @@ def _concerns(version):
             flags.append("主张已知")
         if role in {"librarian", "peer-reviewer", "auditor", "safety-reader", "grave-digger"} and a["verdict"] == "uncertain":
             flags.append("待核查")
-        if role == "auditor" and any(a.get("checks", {}).get(k) is not True for k in evidence.CHECKS):
+        required = evidence.audit_fields(version)
+        if role == "auditor" and any(a.get("checks", {}).get(k) is not True for k in required):
             flags.append("审计未通过")
         if flags:
             yield dict(key=r["task"], role=role, issue="、".join(flags), summary=a["summary"],

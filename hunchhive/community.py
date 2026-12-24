@@ -62,13 +62,36 @@ def handover(store, pid, thread):
         return {"project": pid, "status": p["status"]}
 
 
-def check_material(db, raw, view, metadata):
+def _seen(db, pid):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_seen'").fetchone():
+        return set()
+    return {mid for mid, in db.execute("SELECT mid FROM mail_seen WHERE project=?", (pid,))}
+
+
+def visible_mail(db, pid, parties):
+    """Private text available to these participants, scoped to one commission."""
+    seen = _seen(db, pid)
+    for mid, at, sender, recipient, body in db.execute(
+        "SELECT mid,at,sender,recipient,body FROM mailbox WHERE project=?", (pid,)
+    ):
+        if sender in parties or (recipient in parties and mid in seen):
+            yield at, body
+
+
+def check_material(store, db, p, raw, view, metadata):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mailbox'").fetchone():
         return
     values = [v.strip() for v in (raw, view, dumps(metadata).encode()) if v]
-    for (body,) in db.execute("SELECT body FROM mailbox"):
+    # No other commission may implicitly edit this one's public source list.
+    seen = _seen(db, p["id"])
+    for mid, at, sender, body in db.execute(
+        "SELECT mid,at,sender,body FROM mailbox WHERE project=?", (p["id"],)
+    ):
+        if sender != "host" and mid not in seen:
+            continue
         b = body.strip().encode()
-        require(not any(b == v or (len(b) >= 16 and b in v) for v in values), "私信不是可直接登记的公开资料")
+        if any(b == v or (len(b) >= 16 and b in v) for v in values):
+            require(prior_public(store, p, at, body, p["sources"]), "私信不是可直接登记的公开资料")
 
 
 def setup(db, p, opening):
@@ -167,13 +190,15 @@ def _read_material(store, db, p, t, ids):
         store.save(db, p, "live-source", t["id"] + " · " + " ".join(sorted(extra)))
 
 
-def _box(db, pid, actor):
+def _box(db, pid, actor, *, only=None):
     rows = db.execute(
         "SELECT mid,sender,at,kind,body,parent FROM mailbox WHERE project=? AND recipient=? ORDER BY rowid",
         (pid, actor),
     )
     messages = [dict(zip(("mail", "from", "at", "kind", "body", "parent"), row)) for row in rows]
-    if actor != "host" and messages:
+    if only is not None:
+        messages = [m for m in messages if m["mail"] == only]
+    if messages:
         # Do not let a message the author never received censor that author's work.
         # Read markers share the private mail boundary and never enter a task packet.
         db.execute("CREATE TABLE IF NOT EXISTS mail_seen(project TEXT, mid TEXT, PRIMARY KEY(project,mid))")
@@ -201,7 +226,7 @@ def _mail(store, db, p, sender, recipient, body, kind, parent=None):
 
 def host(store, pid, recipient=None, body=None):
     """The original coordinating session can invite and see only its own inbox."""
-    with store.transaction(write=recipient is not None) as db:
+    with store.transaction() as db:
         p = store.read(db, pid)
         owner = p.get("community", {}).get("coordinator")
         require(owner and owner == os.environ.get("CODEX_THREAD_ID"), "只有登记委托的协调会话可用")
@@ -211,41 +236,71 @@ def host(store, pid, recipient=None, body=None):
         return _mail(store, db, p, "host", recipient, body, "invite")
 
 
-def _public_safe(db, p, t, texts):
+def prior_public(store, p, at, body, permitted):
+    """A later private quote cannot privatize a verifiable public observation.
+
+    Only inspect the authorized view, never the underlying masked original,
+    someone else's work, a late upload or a withdrawn document.
+    """
+    from .screening import _compact
+
+    value = _compact(body)
+    if not value:
+        return False
+    for message in p["messages"]:
+        if (
+            message["at"] < at
+            and _public(p, message)
+            and any(value in _compact(message.get(k, "")) for k in ("title", "body"))
+        ):
+            return True
+    for sid in sorted(set(permitted)):
+        src = p["sources"].get(sid)
+        if (
+            not src
+            or src["status"] != "active"
+            or src["access"] != "public"
+            or src["at"] >= at
+            or src["view"] not in p["blobs"]
+        ):
+            continue
+        # Match individual, pre-existing public fields. Do not create a new
+        # disclosure by concatenating pieces across records or over a boundary.
+        if any(value in _compact(src[k]) for k in ("name", "uri", "version", "license", "kind")):
+            return True
+        view = store.load(src["view"])
+        try:
+            if value in _compact(view.decode("utf-8")):
+                return True
+        except UnicodeDecodeError:
+            continue
+    return False
+
+
+def _public_safe(store, db, p, t, texts):
     from .screening import _compact, _copied
 
     parts = list(texts)
     joined = _compact("\n".join(parts))
     require("hhm_" not in joined, "禁止转交社区通行码")
     lines = {_compact(line) for part in parts for line in part.splitlines()}
-    seen = set()
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_seen'").fetchone():
-        seen = {r[0] for r in db.execute("SELECT mid FROM mail_seen WHERE project=?", (p["id"],))}
-    for mid, at, sender, body in db.execute(
-        "SELECT mid,at,sender,body FROM mailbox WHERE project=? AND (sender=? OR recipient=?)",
-        (p["id"], t["id"], t["id"]),
-    ):
-        if sender != t["id"] and mid not in seen:
-            continue
+    for at, body in visible_mail(db, p["id"], {t["id"]}):
         value = _compact(body)
         if not _copied(value, joined, lines):
             continue
-        if any(
-            _public(p, m) and m["at"] < at and any(value in _compact(m.get(k, "")) for k in ("title", "body"))
-            for m in p["messages"]
-        ):
+        if prior_public(store, p, at, body, forum.inputs(t)):
             continue
         raise ValueError("不得在公开答复中转交私信正文")
 
 
-def check_result(db, p, t, result):
+def check_result(store, db, p, t, result):
     if not t.get("live"):
         return
     try:
         # The result envelope includes constants like 'ok', thread IDs and
         # runtime fields. Only the member's own answer is a public utterance.
         answer = result.get("result")
-        _public_safe(db, p, t, _texts(answer if answer is not None else result.get("raw_reply", "")))
+        _public_safe(store, db, p, t, _texts(answer if answer is not None else result.get("raw_reply", "")))
         require(not _PATTERN.search(result.get("raw_reply", "")), "禁止转交社区通行码")
     except ValueError:
         result.clear()
@@ -287,7 +342,7 @@ def run(store, pid, key, operation, data):
         if operation == "reply":
             schema(data, "mail decision body")
             require(data["decision"] in ("accept", "decline", "alternative", "comment"), "无效回信类型")
-            prior = next((r for r in _box(db, pid, tid) if r["mail"] == data["mail"]), None)
+            prior = next(iter(_box(db, pid, tid, only=data["mail"])), None)
             require(prior, "此信件不属于你")
             return _mail(store, db, p, tid, prior["from"], data["body"], data["decision"], data["mail"])
         if operation in ("sources", "source"):
@@ -320,7 +375,7 @@ def run(store, pid, key, operation, data):
             store.save(db, p, "live-read", tid + " · " + " ".join(ids))
             return thread
         require(operation in ("post", "submit"), "无效的公开操作")
-        _public_safe(db, p, t, _texts(data))
+        _public_safe(store, db, p, t, _texts(data))
         if operation == "submit" or not isinstance(data, dict) or "reply" not in data:
             schema(data, "title body", "related category")
             first = data.get("related", "M001")

@@ -51,26 +51,25 @@ def _copied(fragment, joined, lines):
     return size >= 4 and (fragment in lines or (len(fragment.encode()) >= 16 and fragment in joined))
 
 
-def _public_only(db, p, authors, texts, *, lead=None):
+def _public_only(store, db, p, authors, texts, *, lead=None):
+    from .community import prior_public, visible_mail
+
+    allowed = {sid for tid in authors for sid in forum.inputs(p["tasks"][tid])}
+    if lead:
+        allowed.update(lead["sources"])
     # Check only mail involving the coordinator or the actual submitters.
     # No mailbox material (including identities) is copied into the ledger.
     joined = _compact("".join(texts))
     lines = {_compact(line) for text in texts for line in text.splitlines()}
     require("hhm_" not in joined, "不得转交社区通行码")
     actors = {"host", *authors}
-    slots = ",".join("?" for _ in actors)
-    rows = db.execute(
-        f"SELECT at,body FROM mailbox WHERE project=? AND "
-        f"(sender IN ({slots}) OR recipient IN ({slots}))",
-        (p["id"], *actors, *actors),
-    )
-    for at, body in rows:
+    for at, body in visible_mail(db, p["id"], actors):
         private = _compact(body)
         if not _copied(private, joined, lines):
             continue
         # Quoting a public observation back to its author must not taint that
         # observation. A later message cannot revoke already frozen material.
-        if any(m["at"] < at and private in _compact(m["body"]) for m in p["messages"]):
+        if prior_public(store, p, at, body, allowed):
             continue
         if (
             lead
@@ -213,7 +212,7 @@ def screen(store, pid, mid, spec):
             # Otherwise a second accepted post could silently mask that reversal.
             lead.setdefault("submissions", {})[mid] = digest(record)
         receipts.dependencies(store, p, messages=[mid, *path])
-        _public_only(db, p, {m["author"], *path.values()}, [reason])
+        _public_only(store, db, p, {m["author"], *path.values()}, [reason])
         m["screening"] = record
         if decision == "merge" or (old and old["decision"] == "merge"):
             _refresh_roots(p, mid, record.get("root", mid))
@@ -371,7 +370,7 @@ def neutralize(store, pid, lid, version, spec):
         )
         receipts.dependencies(store, p, messages=lead["submissions"])
         authors = {m["author"] for m in p["messages"] if m["id"] in lead["submissions"]}
-        _public_only(db, p, authors, [claim, *rows, rationale, narrowing], lead=lead)
+        _public_only(store, db, p, authors, [claim, *rows, rationale, narrowing], lead=lead)
         _check_blind_text(p, lead, [claim, *rows])
         rights.Index(db).verify_inputs(pid, lead["sources"], send=True, store=store)
         record = dict(

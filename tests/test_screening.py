@@ -354,6 +354,9 @@ class ScreeningTests(unittest.TestCase):
                 )
 
     def test_nomination_human_decisions_and_both_publication_checks(self):
+        self._exercise_nomination()
+
+    def _exercise_nomination(self):
         self.screen()
         self.freeze()
         raw = dumps(
@@ -415,6 +418,10 @@ class ScreeningTests(unittest.TestCase):
         p["tasks"][audit]["tool_policy"] = "open"
         with self.assertRaisesRegex(ValueError, "无法核实"):
             self.check(p)
+        p = self.project()
+        p["tasks"][audit]["job"]["focus"] = "我不同意作者的说法，见我的原帖"
+        with self.assertRaisesRegex(ValueError, "无法核实"):
+            self.check(p)
         slate = selection.snapshot(self.project()["leads"][self.lid], project=self.project())
         self.assertEqual(len(slate["reviews"]), 7)
         self.assertEqual(len(slate["separate_context_reviews"]), 5)
@@ -423,6 +430,12 @@ class ScreeningTests(unittest.TestCase):
             if opinion["role"] == "auditor":
                 opinion["answer"]["checks"].pop("confidence", None)
         self.assertIn("confidence", str(evidence.editorial_issues(audited)))
+        from hunchhive import revisions
+
+        same = deepcopy(audited)
+        same.update(history=[audited], version=3, reviews=[])
+        self.assertIn("审计未通过", str(revisions.prior(same)))
+        self.assertTrue(revisions.issues(same))
         with patch("hunchhive.engine.elapsed", return_value=600):
             with self.assertRaisesRegex(ValueError, "时限"):
                 self.store.decide(*args, "nominate", "已经超时")
@@ -572,6 +585,34 @@ class ScreeningTests(unittest.TestCase):
             self.freeze(rationale=secret)
         self.assertEqual(self.project(), before)
         self.assertNotIn(secret, dumps(self.project()))
+
+    def test_excerpts_already_in_task_input_remain_quotable_at_screening(self):
+        self.mail("fixture contents 1")
+        self.screen(reason="复核首段 fixture contents 1")
+        self.freeze(evidence=["fixture contents 1"])
+        self.check()
+
+    def test_unseen_mail_cannot_control_initial_screening(self):
+        sender, _, _ = self.handoff({}, "Another member")
+        text = "重新核实关键材料后再作判断"
+        self.mail(text, sender=sender["task"])
+        self.screen("hold", reason=text)
+        self.assertEqual(self.project()["messages"][1]["screening"]["reason"], text)
+        self.mail("Another unrelated unread note", sender=sender["task"], recipient="host")
+        self.screen("hold", reason="Another unrelated unread note")
+
+    def test_twins_subject_to_human_hold_are_marked_for_recheck(self):
+        self._exercise_nomination()
+        self.screen(version=2)
+        lead = self.project()["leads"][self.lid]
+        spec = {k: lead[k] for k in ("title", "claim", "evidence", "test", "options", "rationale")}
+        other = self.store.propose(self.pid, spec)["id"]
+        self.store.decide(self.pid, other, 1, "reject", "人工决定", human=True)
+        view = next(
+            l for l in presentation.snapshot(self.store)["projects"][0]["leads"] if l["id"] == self.lid
+        )
+        self.assertEqual(view["status"], "needs_recheck")
+        self.assertIsNone(view["card"])
 
     def test_short_unrelated_or_late_mail_cannot_veto_public_evidence(self):
         second, _, _ = self.handoff({}, "Li")

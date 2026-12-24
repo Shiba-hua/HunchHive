@@ -153,6 +153,10 @@ def manuscript(lead):
     return digest(pinned)
 
 
+def audit_fields(lead):
+    return CHECKS + (("confidence",) if (lead.get("card") or {}).get("confidence") else ())
+
+
 def editorial_issues(lead):
     """Production gate for new proposals. Historic reconstructions have a separate path."""
     issues = _numbers(lead)
@@ -203,7 +207,7 @@ def editorial_issues(lead):
     if not audit:
         issues.append("缺少对本版完整正文、定量口径与依据的逐项独立审计")
     for r in audit:
-        required = CHECKS + (("confidence",) if card.get("confidence") else ())
+        required = audit_fields(lead)
         pending = [k for k in required if r["answer"].get("checks", {}).get(k) is not True]
         if pending:
             issues.append(f"本版逐项审计仍有未通过项 {r['task']} · " + "、".join(pending))

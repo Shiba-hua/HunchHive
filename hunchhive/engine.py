@@ -241,7 +241,7 @@ class Hive(Store):
             if meta["status"] not in INVALID:
                 from . import community
                 require_time(p)
-                community.check_material(db, raw, view, meta)
+                community.check_material(self, db, p, raw, view, meta)
             index = rights.Index(db)
             parents = distinct(meta.get("parents", []))
             if "reference" in meta and meta["status"] == "active":

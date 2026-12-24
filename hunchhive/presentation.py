@@ -79,6 +79,8 @@ def _lead(lead, *, project=None):
     if project and "community" in project and lead["status"] in PRESENTABLE:
         try:
             screening.check_candidate(project,lead)
+            issues=blockers(lead)+revisions.duplicate_issues(project,lead)
+            require(not issues, " · ".join(issues))
         except ValueError as exc:
             # The decision itself is historic. Don't present the superseded
             # candidate as a current recommendation when its screening changed.

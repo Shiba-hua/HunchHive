@@ -36,6 +36,8 @@ def independence(project, review):
             or task.get("continuation") or task.get("fork_context") is True
             or job.get("messages") or job.get("parents") or job.get("follow_up")):
         return dict(status="discussion", reason="有讨论入口、前序意见或上下文复用记录，仅作有出处的讨论意见")
+    if job.get("focus") and review["role"] != "re-measurer":
+        return dict(status="unverified", reason="带有另加的任务提示，无法核实是否已传入他人意见")
     if (task.get("backend") == "desktop" and task.get("status") == "complete" and task.get("valid")
             and task.get("role") == review["role"] and task.get("version") == review.get("version")
             and task.get("native_phase") == "closed" and task.get("fork_context") is False

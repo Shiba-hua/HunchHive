@@ -217,6 +217,138 @@ class CommunityTests(unittest.TestCase):
         self.assertEqual(self.finish(self.a, summary=secret)["status"], "failed")
         self.assertNotIn(secret, dumps(presentation.snapshot(self.s)))
 
+    def test_citation_of_shared_view_survives_a_later_private_quote(self):
+        quote = "两次采样的方向相反，原始标记分别为升和降。"
+        confidential = "此句只存在于没有下发的原始记录中。"
+        source = self.s.source(
+            self.pid,
+            dict(
+                name="共享记录",
+                uri="urn:record:group",
+                version="1",
+                kind="record",
+                license="fixture",
+                verification="fixture",
+                access="public",
+                status="active",
+                transformation="去除无关文本",
+            ),
+            (quote + confidential).encode(),
+            view=("第一行\n" + quote).encode(),
+        )["id"]
+        for n, mode in enumerate(("none", "short", "unread", "received", "decline"), 10):
+            actor = self.start(n, dict(sources=[source]))
+            self.assertIn(quote, actor["args"]["message"])
+            if mode == "decline":
+                item = community.host(self.s, self.pid, actor["task"], quote)
+                self.assertTrue(self.member(actor, "inbox"))
+                self.member(actor, "reply", dict(mail=item["mail"], decision="decline", body="继续自己的工作"))
+            elif mode != "none":
+                self.member(self.b, "send", dict(to=actor["task"], body="ok" if mode == "short" else quote))
+                if mode != "unread":
+                    self.member(actor, "inbox")
+            self.assertIn(quote, self.member(actor, "source", source)["text"])
+            before = len(self.project()["messages"])
+            text = f"{source} 第一行「{quote}」是需要检查的观察。"
+            entry = self.member(actor, "submit", dict(title="核实原件", body=text))
+            screening.screen(self.s, self.pid, entry["id"], dict(decision="hold", reason="复算 " + quote))
+            result = self.finish(actor, summary=text, posts=[dict(title="补充问题", body=text)])
+            self.assertEqual((result["status"], len(self.project()["messages"]) - before), ("complete", 2))
+        actor = self.start(16, dict(sources=[source]))
+        for value in (confidential, quote + "只有私信才能看到的内容。"):
+            self.member(self.b, "send", dict(to=actor["task"], body=value))
+            self.member(actor, "inbox")
+            with self.assertRaisesRegex(ValueError, "私信"):
+                self.member(actor, "post", dict(title="不应发布", body="转述 " + value))
+        self.assertNotIn(confidential, dumps(presentation.snapshot(self.s)))
+        self.assertTrue(self.s.verify())
+
+    def test_private_material_never_acquires_public_provenance_by_late_registration(self):
+        quote = "A distinct private note that never existed in an authorized public view."
+        self.member(self.b, "send", dict(to=self.a["task"], body=quote))
+        self.member(self.a, "inbox")
+        with self.assertRaisesRegex(ValueError, "私信"):
+            self.s.source(
+                self.pid,
+                dict(
+                    name="late",
+                    uri="urn:late",
+                    kind="record",
+                    version="1",
+                    license="fixture",
+                    verification="fixture",
+                    access="public",
+                    status="active",
+                ),
+                quote.encode(),
+            )
+        with self.assertRaisesRegex(ValueError, "私信"):
+            self.member(self.a, "post", dict(title="not public", body=quote))
+        self.assertEqual(self.finish(self.a, summary=quote)["status"], "failed")
+
+    def test_registration_only_uses_conversations_of_the_current_project(self):
+        quote = "a previously shared public figure"
+        self.s.post(self.pid, quote, title="Initial data")
+        self.member(self.a, "send", dict(to=self.b["task"], body=quote))
+        private = "a separate unpublished personal note"
+        self.member(self.a, "send", dict(to=self.b["task"], body=private))
+        self.member(self.b, "inbox")
+        other = self.s.new(
+            "New work",
+            dict(max_workers=2, max_calls=4, max_minutes=2),
+            {},
+            opening=dict(title="fresh", deliverable="findings"),
+        )["id"]
+        for pid in (self.pid, other):
+            result = self.s.source(
+                pid,
+                dict(
+                    name="article",
+                    uri="urn:source:article",
+                    kind="record",
+                    version="1",
+                    license="fixture",
+                    verification="fixture",
+                    access="public",
+                    status="active",
+                ),
+                ("report: " + quote).encode(),
+            )
+            self.assertEqual(result["status"], "active")
+        self.assertNotIn(private, dumps(self.s.get(other)))
+        self.assertEqual(self.s.verify()["integrity"], "ok")
+
+    def test_unpublished_or_revoked_material_cannot_authorize_a_private_quote(self):
+        phrase = "An authorized local note, unavailable to ordinary members."
+
+        def register(access, value):
+            return self.s.source(
+                self.pid,
+                dict(
+                    name="material",
+                    uri="urn:data:" + access,
+                    kind="record",
+                    version="1",
+                    license="fixture",
+                    verification="fixture",
+                    access=access,
+                    status="active",
+                ),
+                value.encode(),
+            )["id"]
+
+        first = register("local", phrase)
+        other = register("public", phrase.replace("local", "independent"))
+        data = self.project()
+        from hunchhive.store import now
+
+        stamp = now()
+        self.assertFalse(community.prior_public(self.s, data, stamp, phrase, [first]))
+        quote = phrase.replace("local", "independent")
+        self.assertTrue(community.prior_public(self.s, data, stamp, quote, [other]))
+        self.s.invalidate(self.pid, other, "withdrawn", "test")
+        self.assertFalse(community.prior_public(self.s, self.project(), stamp, quote, [other]))
+
     def test_reject_invitation_keep_sources_post_and_submit(self):
         m = community.host(self.s, self.pid, self.a["task"], "Please pursue a different direction")
         self.member(self.a, "reply", dict(mail=m["mail"], decision="decline", body="I will continue my line"))

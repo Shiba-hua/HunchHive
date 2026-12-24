@@ -459,7 +459,7 @@ def _handle(store, pid, action, data, *, confirmed_stopped=False):
         schema(data["closed"], "previous_status")
         require(type(data.get("discard", False)) is bool, "丢弃标记无效")
         result = _read_result(t, data["closed"]["previous_status"])
-        community.check_result(db, p, t, result)
+        community.check_result(store, db, p, t, result)
         if result["status"] == "complete" and _time(p, t) > 0:
             try:
                 confirm(store, p, dict(t, native_phase="closed", thread=t["agent_id"]), result)
