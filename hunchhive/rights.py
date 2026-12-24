@@ -62,6 +62,7 @@ class Index:
         self.by_hash = defaultdict(set)
         self.by_paper = defaultdict(set)
         self.children = defaultdict(set)
+        self._first_mappings = {}
         for p in self.projects:
             for sid, s in p["sources"].items():
                 self.items[sid] = s
@@ -71,6 +72,25 @@ class Index:
                 self.by_paper[paper_key(s["uri"])].add(sid)
                 for parent in s.get("parents", []):
                     self.children[parent].add(sid)
+                identity = self._mapping(s)
+                if identity is not None:
+                    self._first_mappings[identity] = min(self._first_mappings.get(identity, s["at"]), s["at"])
+
+    @staticmethod
+    def _mapping(item):
+        """Nothing here grants access. Only a verified public original can
+        establish an earlier provenance for its exact raw-to-view mapping.
+        """
+        if (item.get("status") != "active" or item.get("access") != "public"
+                or item.get("kind") not in RECORDS or not item.get("at")
+                or item.get("parents") or item.get("restricted_by") or item.get("grant")):
+            return None
+        return (item["raw"], item["view"], item.get("masked",False), item["kind"],
+                digest(item.get("transformation")), item.get("license"), item.get("version"), paper_key(item["uri"]))
+
+    def original_at(self,item):
+        """Use only for circularity, never to backdate another project's permissions."""
+        return self._first_mappings.get(self._mapping(item),item.get("at"))
 
     def related(self, item, *, papers=False, downstream=False, upstream=False):
         """Close over byte aliases, optionally paper aliases and directed derivations."""
@@ -194,7 +214,7 @@ class Index:
         require(not (program & targets or control & targets or self.related(item) & parents),
                 "程序、独立检验、原始输入与产物不能互为副本，核验和输入须相互独立")
         require(all(_hashes(self.items[k]).isdisjoint(_workflow_hashes(
-                    self.projects, before=self.items[k].get("at"))) for k in parents - {code}),
+                    self.projects, before=self.original_at(self.items[k]))) for k in parents - {code}),
                 "工作记录、反馈或评分不能作为工具输入或核验凭据")
 
     def register(self, p, item, authorization, human):
@@ -309,7 +329,7 @@ def require_direct(store, p, src, *, index=None):
             except (ValueError, RecursionError):
                 continue
             keys.add(digest(obj))
-    require(keys.isdisjoint(_workflow_hashes(index.projects, before=src.get("at"))),
+    require(keys.isdisjoint(_workflow_hashes(index.projects, before=index.original_at(src))),
             "工作记录、反馈或评分不能作为初读材料")
 
 
@@ -391,6 +411,17 @@ def require_measurement(store, pid, sources, *, index=None):
         index.check(pid, src)
         aliases = index.related(src)
         lineage = index.related(src, upstream=True)
+        # Type conflicts, withdrawals, access restrictions and conflicting mappings
+        # apply to the full alias graph. Work products count against the selected
+        # mapping and its real ancestors, not against a different later projection
+        # that was never shown to the measurer.
+        inputs = set()
+        todo = [sid]
+        while todo:
+            target = todo.pop()
+            if target not in inputs:
+                inputs.add(target)
+                todo.extend(index.items[target].get("parents", ()))
         for key in lineage:
             item = index.items[key]
             # Code may document a projection, but neither code nor a result summary is a record.
@@ -402,7 +433,9 @@ def require_measurement(store, pid, sources, *, index=None):
                 string(item.get("transformation"), "复测投影须注明逐行转换方法及映射")
                 require(any(index.items[parent]["kind"] in RECORDS for parent in item["parents"]),
                         "逐行投影须关联原始输入")
-            stamp = item.get("at")
+            if key not in inputs:
+                continue
+            stamp = index.original_at(item)
             if stamp not in forbidden:
                 forbidden[stamp] = set(_workflow_hashes(index.projects, before=stamp))
             for blob in (item["raw"], item["view"]):

@@ -182,12 +182,13 @@ def _shared(p, t):
     return {s: p["sources"][s] for s in sorted(ids) if p["sources"][s]["access"] == "public"}
 
 
-def _read_material(store, db, p, t, ids):
+def _read_material(store, db, p, t, ids, *, explicit=False):
     extra = set(ids) - set(forum.inputs(t))
     if extra:
         rights.Index(db).verify_inputs(p["id"], extra, send=True, store=store)
         t["live_sources"] = sorted(extra.union(t.get("live_sources", ())))
-        store.save(db, p, "live-source", t["id"] + " · " + " ".join(sorted(extra)))
+    if extra or explicit:
+        store.save(db, p, "live-source", t["id"] + " · " + " ".join(sorted(ids if explicit else extra)))
 
 
 def _box(db, pid, actor, *, only=None):
@@ -352,7 +353,7 @@ def run(store, pid, key, operation, data):
             if operation == "sources":
                 return [{k: s[k] for k in ("id", "name", "uri", "version", "kind")} for s in allowed.values()]
             require(data in allowed, "材料不在当前授权范围")
-            _read_material(store, db, p, t, [data])
+            _read_material(store, db, p, t, [data], explicit=True)
             from .dispatch import _excerpt
 
             return dict(id=data, text=_excerpt(store, allowed[data]))

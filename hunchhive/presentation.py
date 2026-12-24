@@ -60,7 +60,7 @@ def _board_option(option):
     return item
 
 
-def _lead(lead, *, project=None):
+def _lead(lead, *, project=None, store=None, index=None):
     fields = ("id", "title", "claim", "status", "version", "evidence", "origin", "sources", "test", "rationale")
     item = {k: lead[k] for k in fields if k in lead}
     if "options" in lead:
@@ -78,13 +78,17 @@ def _lead(lead, *, project=None):
                 resource_notes=resource_notes, resources="\n".join(filter(None, notes)))
     if project and "community" in project and lead["status"] in PRESENTABLE:
         try:
-            screening.check_candidate(project,lead)
-            issues=blockers(lead)+revisions.duplicate_issues(project,lead)
-            require(not issues, " · ".join(issues))
-        except ValueError as exc:
+            if index is not None:
+                _check_article(store,project,lead,index)
+            else:
+                screening.check_candidate(project,lead)
+                issues=blockers(lead)+revisions.duplicate_issues(project,lead)
+                require(not issues, " · ".join(issues))
+        except (ValueError,OSError) as exc:
             # The decision itself is historic. Don't present the superseded
             # candidate as a current recommendation when its screening changed.
-            item.update(status="needs_recheck", card=None, recheck_reason=str(exc))
+            reason = "核查所用的本地材料暂不可读" if isinstance(exc,OSError) else str(exc)
+            item.update(status="needs_recheck", card=None, recheck_reason=reason)
     for opinion in lead["external"]:
         item["reviews"].append({"role": opinion["provider"],
                                 "summary": opinion.get("text") or opinion["status"]})
@@ -118,11 +122,17 @@ def _board_task(t):
 def snapshot(store, *, project_id=None):
     with store.transaction(False) as db:
         states = projects(db) if project_id is None else [store.read(db,project_id)]
+        index = rights.Index(db) if any("community" in state and
+            any(l["status"] in PRESENTABLE for l in state["leads"].values()) for state in states) else None
+        mail_ids={r[0] for r in db.execute("SELECT mid FROM mailbox")} if any("community" in s for s in states) else set()
     out = []
     allocation_fields = ("id", "status", "registered", "closed_at", "purpose", "sources",
                          "gpus", "minutes", "reserved_hours", "actual", "overrun")
     for p in states:
         tasks = [_board_task(t) for t in p["tasks"].values()]
+        for entry in tasks:
+            if entry.get("summary") and mail_ids:
+                entry["summary"] = _hide_ids(entry["summary"],mail_ids)
         allocations = [{k: a[k] for k in allocation_fields if k in a} for a in p.get("allocations", [])]
         sources = [{k: s[k] for k in ("id", "name", "uri", "status", "version", "raw")}
                    for s in p["sources"].values()]
@@ -131,7 +141,7 @@ def snapshot(store, *, project_id=None):
                     "budget": p["budget"], "validation": p["validation"], "usage": usage(p), "tasks": tasks, "messages": msgs,
                     "sources": sources, "events": p["events"], "allocations": allocations,
                     "directed_test": bool(p.get("community",{}).get("directed_test")),
-                    "leads": [_lead(v, project=p) for v in sorted(p["leads"].values(), key=_sort)]})
+                    "leads": [_lead(v, project=p,store=store,index=index) for v in sorted(p["leads"].values(), key=_sort)]})
     return {"updated_at": max((p["updated_at"] for p in states), default=now()),
             "projects": browser_copy(out)}
 
@@ -171,21 +181,30 @@ def inspect(store, pid, key, *, history=False, packet=False):
     return field({m["id"]: m for m in p["messages"]}, key, "对象")
 
 
+def _hide_ids(text,mail_ids):
+    import re
+    return re.sub(r"D[0-9a-f]{16}",lambda m:"〔私信编号已隐去〕" if m[0] in mail_ids else m[0],text)
+
+
+def _check_article(store,p,l,index):
+    if "community" in p:
+        screening.check_candidate(p,l)
+        receipts.dependencies(store,p,messages=list(l.get("submissions",{})))
+    issues=blockers(l) + revisions.duplicate_issues(p,l)
+    require(not issues,"线索需要重新核查 · "+" · ".join(issues))
+    require(not any(t["lead"] == l["id"] for t in active(p)), "仍有未结束的复核")
+    evidence.require_sources(l["card"],l["sources"],p["sources"])
+    index.verify_inputs(p["id"],_ids(l),send=True,store=store)
+    rights.validate_opinions(store,index,p,l)
+
+
 def publishable(store, p):
     cards = []
     for l in p["leads"].values():
         if l["status"] not in PRESENTABLE or l.get("merged_into"):
             continue
-        if "community" in p:
-            screening.check_candidate(p,l)
-            receipts.dependencies(store,p,messages=list(l.get("submissions",{})))
-        require(not (blockers(l) or revisions.duplicate_issues(p, l)), "线索需要重新核查")
-        require(not any(t["lead"] == l["id"] for t in active(p)), "仍有未结束的复核")
-        evidence.require_sources(l["card"], l["sources"], p["sources"])
         with store.transaction(False) as db:
-            index = rights.Index(db)
-            index.verify_inputs(p["id"], _ids(l), send=True, store=store)
-            rights.validate_opinions(store, index, p, l)
+            _check_article(store,p,l,rights.Index(db))
         for sid in _ids(l):
             s = _use(p, sid)
             store.load(s["raw"])

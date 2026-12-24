@@ -430,6 +430,15 @@ class CommunityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "私信"):
             screening.screen(self.s, self.pid, m["id"], dict(decision="hold", reason=sid + " " + quote))
 
+    def test_mail_identifier_in_summary_is_private_on_readonly_board(self):
+        m=community.host(self.s,self.pid,self.a["task"],"Please consider another avenue")
+        self.assertTrue(self.member(self.a,"inbox"))
+        self.assertEqual(self.finish(self.a,summary="信件已处理 "+m["mail"])["status"],"complete")
+        record=dumps(presentation.snapshot(self.s))
+        self.assertIn("私信编号已隐去",record)
+        self.assertNotIn(m["mail"],record)
+        self.assertIn(m["mail"],self.project()["tasks"][self.a["task"]]["summary"])
+
     def test_reject_invitation_keep_sources_post_and_submit(self):
         m = community.host(self.s, self.pid, self.a["task"], "Please pursue a different direction")
         self.member(self.a, "reply", dict(mail=m["mail"], decision="decline", body="I will continue my line"))

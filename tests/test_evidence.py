@@ -322,6 +322,21 @@ class EvidenceTests(unittest.TestCase):
         packet=dispatch.preview(self.hive,self.pid,{**job,"lead":"HH-009","sources":[derived]})
         self.assertIn(r"1,9\n2,5\n3,2",packet["prompt"])
 
+    def test_later_registration_of_the_same_input_preserves_prior_delivery(self):
+        raw = b"observation without proposed value record"
+        self.hive.post(self.pid, raw.decode(), sources=["S001"])
+        self.hive.propose(self.pid, self.spec())
+        self.measure(17)
+        self.other_reviews()
+        self.nominate()
+        self.assertTrue(presentation.export(self.hive,self.pid,self.d/"first","catalog").is_file())
+        other = self.hive.new("other", dict(max_calls=4,max_workers=2,max_minutes=5), {})["id"]
+        self.hive.source(other,dict(name="record",uri=URI+"0",license="synthetic",
+                version="fixture",kind="record",verification="unit fixture",access="public",status="active"),raw)
+        self.assertTrue(presentation.export(self.hive,self.pid,self.d/"after","catalog").is_file())
+        self.hive.decide(self.pid, "HH-001", 1, "endorse", "fixture",human=True)
+        self.assertEqual(self.hive.get(self.pid)["leads"]["HH-001"]["status"],"endorsed")
+
     def test_new_copy_of_analysis_revokes_independence_at_delivery(self):
         self.hive.propose(self.pid,self.spec())
         self.measure(17)

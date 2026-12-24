@@ -51,7 +51,7 @@ const events = {
   propose: "提出线索", revise: "修订线索", decision: "线索决定",
   post: "论坛发言", "topic-state": "变更主题状态", receive: "接收资料", share: "共享资料", merge: "合并线索", unmerge: "撤销合并",
   "live-read": "工作中查阅讨论", screen: "研究线索初筛",
-  "live-source": "查阅新增资料", handover: "交接主持会话", neutralize: "登记中性稿",
+  "live-source": "查阅共享资料", handover: "交接主持会话", neutralize: "登记中性稿",
   dispatch: "分派任务", start: "启动任务", settle: "结算任务", recover: "核实任务退出",
   "native-launch": "向宿主提交启动请求", "native-attach": "关联原生子代理", "native-follow": "同线程追问",
   "native-sent": "追问已提交",

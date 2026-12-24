@@ -196,6 +196,42 @@ class RightsTests(unittest.TestCase):
         self.denied(self.preview,copy,self.b)
         self.denied(rights.require_measurement,self.hive,self.a,[sid])
 
+    def test_late_re_registration_cannot_taint_the_quoted_original(self):
+        table=b"ID Reading\nA 5\nB 8\n"
+        first=self.add("public-v1",raw=b"public-records",view=table,masked=True)
+        self.hive.post(self.a,table.decode().strip(),sources=[first])
+        second=self.add("public-v1",pid=self.b,raw=b"public-records",view=table,masked=True)
+        with self.hive.transaction(False) as db:
+            index=rights.Index(db)
+            self.assertLess(index.items[first]["at"],index.items[second]["at"])
+            self.assertEqual(index.original_at(index.items[second]),index.items[first]["at"])
+        for p,sample in ((self.a,first),(self.b,second)):
+            self.assertIn("Reading",self.preview(sample,p))
+            self.assertTrue(rights.require_measurement(self.hive,p,[sample]))
+        self.hive.pause(self.a)
+        self.hive.resume(self.a)
+        self.assertEqual(self.hive.share(self.a,self.b,first)["id"],second)
+        self.assertTrue(rights.require_measurement(self.hive,self.a,[first]))
+        self.hive.invalidate(self.b,second,"withdrawn","withdrawn at source")
+        self.denied(self.preview,first,self.a)
+        self.denied(rights.require_measurement,self.hive,self.a,[first])
+
+    def test_unrelated_late_view_cannot_inherit_the_old_raw_date(self):
+        first=self.add("rows",raw=b"source text",view=b"original view",masked=True)
+        self.hive.post(self.a,"a later private analysis")
+        second=self.add("rows",pid=self.b,raw=b"source text",view=b"a later private analysis",masked=True)
+        self.assertIn("original view",self.preview(first,self.a))
+        self.assertTrue(rights.require_measurement(self.hive,self.a,[first]))
+        self.denied(self.preview,second,self.b)
+        self.denied(rights.require_measurement,self.hive,self.b,[second])
+
+    def test_repeated_version_never_rehabilitates_an_opinion_masquerading_as_data(self):
+        self.hive.post(self.a,"already a forum answer")
+        for p in (self.a,self.b):
+            uid=self.add("rows",raw=b"relabelled",view=b"already a forum answer",pid=p,masked=True)
+            self.denied(self.preview,uid,p)
+            self.denied(rights.require_measurement,self.hive,p,[uid])
+
     def test_earlier_records_survive_later_discussion_but_reversed_order_does_not(self):
         sid=self.add("original",raw=b"primary reading")
         self.hive.post(self.b,"primary reading")
