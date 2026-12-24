@@ -155,7 +155,7 @@ for (const link of all("sup a")) {
     const source = one(link.hash).querySelector("a").cloneNode(true);
     const jump = document.createElement("a");
     jump.href = link.hash;
-    jump.textContent = "转到参考文献 " + link.textContent + " ↓";
+    jump.textContent = "转到参考文献 " + link.textContent;
     jump.onclick = () => note.hidePopover();
     note.append(source, jump);
     document.body.append(note);

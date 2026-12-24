@@ -39,8 +39,9 @@ header a,header summary,.search,.pager a {display:flex; align-items:center; min-
 .brand:after {content:""; height:20px; border-right:1px dashed var(--line); margin:0 16px 0 7px}
 .trail,.trail>* {display:flex; align-items:center}
 .trail details {display:block; position:relative}
-.trail>span:before,.chooser summary:before {content:"▸"; margin:0 16px; font-size:10px}
-.chooser summary:after {content:"⌄"; margin:-4px 0 0 8px}
+.trail>span:before,.chooser summary:before {content:"/"; margin:0 16px; font-size:10px}
+.chooser summary:after {content:"＋"; margin-left:8px}
+.chooser[open] summary:after {content:"−"}
 .chooser nav {position:absolute; top:100%; width:min(480px,55vw); max-height:65vh; overflow:auto; background:var(--paper); border:1px solid var(--line); padding:8px}
 .chooser a {padding:8px 16px; font:16px/1.5 Georgia,"Songti SC",serif}
 .chooser a[aria-current=true],.chooser a:hover,.toc a[aria-current],.toc a:hover,.tag,#search li:hover {background:var(--active)}
@@ -61,10 +62,9 @@ header a,header summary,.search,.pager a {display:flex; align-items:center; min-
 .motion:before {content:""; width:5px; height:10px; border-inline:3px double}
 .paused .motion:before {width:0; height:0; border:6px solid transparent; border-left:9px solid; margin-left:8px}
 .directory nav {padding:12px var(--gutter) 32px}
-.chapter {display:grid; grid-template-columns:1fr 20px; text-align:center; align-items:center; padding:20px 0; border-bottom:1px dashed var(--line); gap:8px}
+.chapter {display:grid; grid-template-columns:minmax(0,1fr); text-align:center; align-items:center; padding:20px 0; border-bottom:1px dashed var(--line); gap:8px}
 .chapter h2 {font-size:20px; line-height:26px}
-.chapter span {font-size:20px; transition:transform .2s}
-.chapter:hover span {transform:translateX(4px)}
+.chapter:hover h2 {text-decoration:underline; text-underline-offset:.22em}
 .empty {padding:40px; text-align:center}
 .spread {max-width:1320px; margin:12px auto 64px; padding:0 var(--gutter); display:grid; grid-template-columns:40% minmax(0,680px); justify-content:space-between; gap:6%; min-height:65vh}
 .front {padding-top:24px}
@@ -192,6 +192,7 @@ dialog::backdrop {background:#22211f70}
 #zoom {margin:auto; height:90dvh; width:94vw; border:none; max-width:none; max-height:none}
 #zoom::backdrop {background:#191818bb}
 #zoom>button {position:absolute; right:10px; top:6px; z-index:1}
+#zoom nav button {width:auto; padding-inline:8px; font:14px/1.4 Georgia,"Songti SC",serif}
 #zoom nav {display:flex; position:absolute; right:16px; bottom:8px; align-items:center; gap:12px; font:var(--mono)}
 #zoom>div {height:100%}
 #zoom figure {height:100%; display:grid; margin:0; grid-template-columns:minmax(0,1fr) 300px}

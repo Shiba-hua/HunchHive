@@ -227,7 +227,7 @@ function leadRow(project, lead) {
   const anchor = link("", route(project, "leads", { lead: lead.id }), "record-link");
   const text = node("div");
   text.append(node("span", "identifier", lead.id), node("h3", "", lead.title || "线索标题未记录"));
-  anchor.append(text, badge(mergedTarget(lead) ? "merged" : lead.status), node("span", "arrow", "↗"));
+  anchor.append(text, badge(mergedTarget(lead) ? "merged" : lead.status));
   anchor.lastChild.setAttribute("aria-hidden", "true");
   row.append(anchor);
   return row;
@@ -382,9 +382,9 @@ function timeline(project) {
 function overview(project) {
   const content = node("div", "overview stack");
   const leads = list(project.leads);
-  const leadPane = pane("研究线索", "", link("查看全部 →", route(project, "leads"), "quiet-link"));
+  const leadPane = pane("研究线索", "", link("查看全部", route(project, "leads"), "quiet-link"));
   entryList(leadPane, leads.slice(0, 6), (lead) => leadRow(project, lead), "项目尚未登记研究线索。");
-  const activity = pane("近期动态", "", link("查看时间线 →", route(project, "timeline"), "quiet-link"));
+  const activity = pane("近期动态", "", link("查看时间线", route(project, "timeline"), "quiet-link"));
   entryList(activity, newest(list(project.events), "at").slice(0, 8),
     (event) => eventRow(project, event), "尚无活动记录。", "timeline");
   const split = node("div", "overview-grid");
@@ -524,7 +524,7 @@ function threadOrder(messages) {
 
 function forum(project, leadId, selected) {
   const lead = leadId && list(project.leads).find((entry) => entry.id === leadId);
-  const clearFilter = leadId && link("查看全部讨论 →", route(project, "forum"), "quiet-link");
+  const clearFilter = leadId && link("查看全部讨论", route(project, "forum"), "quiet-link");
   const content = pane(leadId ? "线索讨论" : "研究论坛", "", clearFilter);
   if (leadId) {
     if (!lead) {
@@ -600,7 +600,7 @@ function evidenceView(project, selected) {
   const content = node("div", "stack");
   const source = list(project.sources).find((item) => item.id === selected);
   if (selected) {
-    const panel = pane("资料记录", "", link("查看资料索引 →", route(project, "evidence"), "quiet-link"));
+    const panel = pane("资料记录", "", link("查看资料索引", route(project, "evidence"), "quiet-link"));
     entryList(panel, source ? [source] : [], (entry) => sourceRow(entry),
       "在当前记录中找不到资料 " + selected + "。");
     content.append(panel);
@@ -915,7 +915,7 @@ function leadView(project, leadId) {
     entryList(content, list(project.leads), (lead) => leadRow(project, lead), "项目尚未登记研究线索。");
     return content;
   }
-  const back = link("← 线索索引", route(project, "leads"), "quiet-link");
+  const back = link("线索索引", route(project, "leads"), "quiet-link");
   const lead = list(project.leads).find((entry) => entry.id === leadId);
   if (!lead) {
     const content = pane("线索未找到", "", back);
@@ -930,7 +930,7 @@ function leadView(project, leadId) {
   if (lead.status) meta.append(badge(lead.status));
   if (mergedTarget(lead) && lead.status !== "merged") meta.append(badge("merged"));
   header.append(back, meta, node("h2", "", lead.title || "线索标题未记录"));
-  const discussion = link("查看线索讨论 →", route(project, "forum", { lead: lead.id }), "quiet-link");
+  const discussion = link("查看线索讨论", route(project, "forum", { lead: lead.id }), "quiet-link");
   const claim = node("section", "claim");
   claim.append(node("h2", "", "主张"));
   claim.append(lead.claim ? node("p", "prose", lead.claim) : empty("尚未记录主张。"));

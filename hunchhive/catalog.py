@@ -405,7 +405,7 @@ def _figure_html(fig, n, cite):
     else:
         content = _chart(fig)
     return (f'<figure><div class="plate"><div class="drawing" tabindex="0">{content}</div>'
-            f'<button class="enlarge js" aria-label="放大图 {n}" aria-haspopup="dialog">⤢</button></div>'
+            f'<button class="enlarge js" aria-label="放大图 {n}" aria-haspopup="dialog">＋</button></div>'
             f'<figcaption><strong>图 {n}</strong><div><b>{escape(fig["title"])}</b>　{cite(caption)}{credit}</div></figcaption></figure>')
 
 
@@ -440,7 +440,7 @@ def _page(title, body, chapters, timestamp, chapter=0, entry=""):
 <footer><a href="index.html">HunchHive　/　目录 I</a>
 <div class="snapshot"><p><!-- snapshot -->{f' · {escape(timestamp)}' if timestamp else ''}</p>
 <p>状态以导出时为准。来源撤回后，相关条目的状态可能失效。</p></div>
-<a href="#top">回到顶部 ↑</a></footer>
+<a href="#top">回到顶部</a></footer>
 <dialog id="search" aria-label="搜索全部条目">
 <div class="query"><button aria-label="关闭搜索">×</button><input type="search" placeholder="搜索标题、正文或编号" aria-label="搜索标题、正文或编号"></div>
 <p role="status"></p><ol></ol>
@@ -500,7 +500,7 @@ def _index(title, chapters):
             for i, name, group in groups[key]:
                 directory.append(f'<a class="chapter" href="chapter-{i}.html"><div>'
                                  f'<p class="label">第 {_roman(i)} 章</p><h2>{escape(name)}</h2></div>'
-                                 '<span aria-hidden="true">→</span></a>')
+                                 '</a>')
                 if len(groups[key]) == 1:
                     directory.append(_list(group, compact=True))
         directory.append("</section>")
@@ -519,11 +519,11 @@ def _pager(items, index, name):
         return f'<a rel="{rel}" href="{path}.html" title="{escape(title)}">{text}</a>'
 
     return ('<nav class="pager" aria-label="前后翻页">'
-            + link(-1, "prev", "←　上一" + name) + link(1, "next", "下一" + name + "　→") + '</nav>')
+            + link(-1, "prev", "上一" + name) + link(1, "next", "下一" + name) + '</nav>')
 
 
 def _external(url, text):
-    return f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">{escape(text)} ↗</a>'
+    return f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">{escape(text)}</a>'
 
 
 def _headline(title):
@@ -654,7 +654,7 @@ def _entry(card, n, chapter, pager, timestamp, related):
                             f'<button class="copy js" aria-label="复制数据链接 {i}">复制链接</button>'
                             '<span role="status"></span></div></li>')
             else:
-                backs = "".join(f' <a class="back" href="#cite-{i}-{j}" aria-label="返回引文 {i} 第 {j} 处">↩'
+                backs = "".join(f' <a class="back" href="#cite-{i}-{j}" aria-label="返回引文 {i} 第 {j} 处">返回引文'
                                 f'{j if citations[str(i)] > 1 else ""}</a>'
                                 for j in range(1, citations.get(str(i), 0) + 1))
                 body.append(f'<li id="ref-{i}">{_external(item["url"], item["text"])}{backs}</li>')
@@ -663,7 +663,7 @@ def _entry(card, n, chapter, pager, timestamp, related):
     more = ""
     if related:
         sections["related"] = "同章条目"
-        links = "".join(f'<li><a href="{_address(c)}.html">{escape(c["title"])} →</a></li>' for c in related)
+        links = "".join(f'<li><a href="{_address(c)}.html">{escape(c["title"])}</a></li>' for c in related)
         more = f'<section id="related"><h2>同章条目</h2><ul>{links}</ul></section>'
     toc = "".join(f'<a href="#{key}"><span>{i:02}</span>{escape(label)}</a>'
                   for i, (key, label) in enumerate(sections.items(), 1))
@@ -680,7 +680,7 @@ def _entry(card, n, chapter, pager, timestamp, related):
 <details class="mobile"><summary>条目详情　·　{_STATUS[card['status']]}　{card['id']}</summary>
 <nav aria-label="条目详情">{toc}<button class="copy js">复制引文</button><p role="status"></p></nav></details>
 <dialog id="zoom" aria-label="放大图表"><button aria-label="关闭大图">×</button><div></div>
-<nav aria-label="翻图"><button aria-label="上一张">←</button><span></span><button aria-label="下一张">→</button></nav></dialog>
+<nav aria-label="翻图"><button aria-label="上一张">上一张</button><span></span><button aria-label="下一张">下一张</button></nav></dialog>
 </main>"""
 
 
