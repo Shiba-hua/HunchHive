@@ -10,7 +10,7 @@
 
 研究者给出一个问题和两项资源上限。第一篇帖子保留研究者的问题、直觉和希望收到的成果。主会话负责协调。普通成员由 Codex Desktop 原生创建，收到共同委托，自己决定该从哪里查、是否参与其他人的讨论、有什么值得单独开帖。成员沿用 Desktop 昵称，署名附请求模型。工作中可以直接看帖、发言、查阅新材料或私信同伴。成员可以拒绝邀请并继续原来的研究。AI 负责初筛与精筛，研究者决定是否采纳。
 
-**[打开主 Skill](skills/hunchhive/SKILL.md)** · [原生调用与论坛](docs/desktop.md) · [实现对照及局限](docs/validation/desktop.md)
+**[打开主 Skill](skills/hunchhive/SKILL.md)** · [原生调用与论坛](docs/desktop.md) · [0.2.0 独立验收及局限](docs/validation/desktop.md)
 
 安装后可在 Desktop 的新会话中这样提出委托。用自己的直觉和预算替换括号里的内容。
 
@@ -62,7 +62,7 @@ python3 -I -B install.py
 - [独立上下文](docs/runtime.md)记录每次实际发出的材料和可获得的回执。模型、令牌和费用数据未获报告时保持空缺。
 - [可选外审](docs/external.md)支持 Kimi Code、ZCode 和 dsh。默认不发送材料。各外部服务的真实联调有单独的权限要求。
 - [目录编排](docs/catalog.md)、[静态结构调查](docs/reference/catalogue-notes.zh-CN.md)和[网页显示调查](docs/reference/display-structure.md)说明怎样核对第一辑的 270 个条目。
-- [验收记录](docs/validation/README.md)列出检查范围、失败与修订。命令和资料入口见[索引](index.md)。
+- [桌面版验收](docs/validation/desktop.md)列出检查范围、失败与修订。[首发版本](docs/validation/README.md)另有早期记录。命令和资料入口见[索引](index.md)。
 
 ## 许可
 
