@@ -2,6 +2,7 @@
 
 from .typeset import EQUATIONS, library, outside_math
 from . import plots
+from datetime import datetime
 from hashlib import file_digest, sha256
 from html import escape
 import json
@@ -409,7 +410,7 @@ def _figure_html(fig, n, cite):
             f'<figcaption><strong>图 {n}</strong><div><b>{escape(fig["title"])}</b>　{cite(caption)}{credit}</div></figcaption></figure>')
 
 
-def _page(title, body, chapters, timestamp, chapter=0, entry=""):
+def _page(title, body, chapters, timestamp, chapter=0, entry="", recorded=""):
     trail = ""
     if chapter:
         links = "".join(f'<a href="chapter-{i}.html" aria-current="{str(i==chapter).lower()}">{_roman(i)}　{escape(name)}</a>'
@@ -418,6 +419,9 @@ def _page(title, body, chapters, timestamp, chapter=0, entry=""):
                  f'<nav aria-label="切换章节">{links}</nav></details>')
     if entry:
         trail += f"<span>{entry}</span>"
+    label = "导出时间 " if recorded else ""
+    exported = f" · {label}{escape(timestamp)}" if timestamp else ""
+    record = f"<p>项目记录时间 {escape(recorded)}</p>" if recorded else ""
     return f"""<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
@@ -438,7 +442,7 @@ def _page(title, body, chapters, timestamp, chapter=0, entry=""):
 </header>
 {body}
 <footer><a href="index.html">HunchHive　/　目录 I</a>
-<div class="snapshot"><p><!-- snapshot -->{f' · {escape(timestamp)}' if timestamp else ''}</p>
+<div class="snapshot"><p><!-- snapshot -->{exported}</p>{record}
 <p>状态以导出时为准。来源撤回后，相关条目的状态可能失效。</p></div>
 <a href="#top">回到顶部</a></footer>
 <dialog id="search" aria-label="搜索全部条目">
@@ -542,7 +546,7 @@ def _headline(title):
     return "".join(f"<span>{clause(part)}</span>" for part in parts)
 
 
-def _entry(card, n, chapter, pager, timestamp, related):
+def _entry(card, n, chapter, pager, timestamp, related, identifier):
     citations = {}
 
     def cite(text):
@@ -602,7 +606,7 @@ def _entry(card, n, chapter, pager, timestamp, related):
         return f'<section class="extra" id="{key}">{heading}{content(block, key)}</section>'
 
     body = [f"""<section id="summary"><h1>{_headline(card.get('article_title', card['title']))}</h1>
-<p class="notice">{_STATUS[card['status']]}　·　{card['id']}</p>
+<p class="notice">{_STATUS[card['status']]}　·　{escape(identifier)}</p>
 {extra('prologue')}{extra('outcome')}
 <details class="meaning" open><summary><h2>若成立，有何意义</h2></summary>
 <p>{cite(card['significance'])}</p></details>
@@ -692,13 +696,48 @@ def _search_text(value):
     return " ".join(map(_search_text, value))
 
 
+def _display_time(timestamp):
+    return re.sub(r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)\.\d+(?=Z$|[+-]\d\d:\d\d$|$)",
+                  r"\1", timestamp)
+
+
+def _origin_details(origin, ids):
+    """Bind public details to proposal identities before writing any files."""
+    if origin is None:
+        return {}
+    _check(type(origin) is dict and origin.keys() == {"project", "versions", "updated_at"},
+           "origin", "字段须为 project、versions 和 updated_at 三项")
+    project, versions, updated = origin["project"], origin["versions"], origin["updated_at"]
+    _check(type(project) is str and project != "P000"
+           and re.fullmatch(r"P(?:[0-9]{3}|[1-9][0-9]{3,31})", project),
+           "origin.project", "委托编号无效")
+    proposals = {key for category, key in ids if category == "new"}
+    _check(type(versions) is dict and versions.keys() == proposals,
+           "origin.versions", "须与本次导出的新提案编号一一对应")
+    _check(all(type(v) is int and v > 0 for v in versions.values()),
+           "origin.versions", "线索版号须为正整数")
+    _check(type(updated) is str and re.fullmatch(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)", updated, re.ASCII),
+        "origin.updated_at", "须为 UTC 时间")
+    try:
+        datetime.fromisoformat(updated)
+    except ValueError:
+        raise ValueError("origin.updated_at 须为有效的 UTC 时间") from None
+    recorded = _display_time(updated)
+    return {("new", key): (f"委托 {project}　·　{key} v{versions[key]}", recorded)
+            for key in proposals}
+
+
 def render_catalog(cards: list[dict], dest: Path, *, title: str = "HunchHive", timestamp: str = "",
-                   originals: Path | None = None) -> Path:
-    """Export to a fresh directory. Reading order follows the first appearance of each chapter."""
+                   originals: Path | None = None, origin: dict | None = None) -> Path:
+    """Export to a fresh directory. Reading order follows the first appearance of each chapter.
+
+    When supplied, origin describes the project at updated_at (UTC) and gives versions
+    for exactly the non-historical cards. timestamp is the independent export time.
+    """
     _text(title, "title")
     _text(timestamp, "timestamp", blank=True)
-    display_time = re.sub(r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)\.\d+(?=Z$|[+-]\d\d:\d\d$|$)",
-                          r"\1", timestamp)
+    display_time = _display_time(timestamp)
     chapters = {}
     ids = set()
     for _, card in _array(cards, "cards", empty=True):
@@ -706,6 +745,7 @@ def render_catalog(cards: list[dict], dest: Path, *, title: str = "HunchHive", t
         key = (_category(card), card["id"])
         _check(key not in ids, "id", "同一类别中条目编号重复")
         ids.add(key)
+    details = _origin_details(origin, ids)
     for card in sorted(cards, key=lambda c: _category(c) == "history"):
         key = card["chapter"]
         if _category(card) == "history":
@@ -748,8 +788,8 @@ def render_catalog(cards: list[dict], dest: Path, *, title: str = "HunchHive", t
 
     pages = {}
 
-    def save(name, heading, body, chapter=0, entry=""):
-        page = _page(heading, body, chapters, display_time, chapter, entry)
+    def save(name, heading, body, chapter=0, entry="", recorded=""):
+        page = _page(heading, body, chapters, display_time, chapter, entry, recorded)
         if math:
             page = page.replace("style-src 'self';", "style-src 'self'; style-src-attr 'unsafe-inline'; font-src data:;", 1)
             page = page.replace("</head>", '<link rel="stylesheet" href="assets/math.css">\n'
@@ -776,8 +816,10 @@ def render_catalog(cards: list[dict], dest: Path, *, title: str = "HunchHive", t
         for n, card in enumerate(group, 1):
             related = [c for c in group if c is not card][:3]
             pager = _pager(partitions[category], positions[category], "项")
-            body = _entry(card, n, i, pager, display_time, related)
-            save(_address(card), card.get("article_title", card["title"]), body, i, f'{_KIND[card["kind"]]} {_roman(n)}')
+            identifier, recorded = details.get((category, card["id"]), (card["id"], ""))
+            body = _entry(card, n, i, pager, display_time, related, identifier)
+            save(_address(card), card.get("article_title", card["title"]), body, i,
+                 f'{_KIND[card["kind"]]} {_roman(n)}', recorded)
             positions[category] += 1
 
     # Fingerprint the rendered copy before inserting its own identifier.

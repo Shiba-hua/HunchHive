@@ -9,7 +9,7 @@ import sqlite3
 import sys
 import tempfile
 
-from . import __version__, controls, dispatch, external, presentation, roles, selection
+from . import __version__, community, controls, desktop, dispatch, external, forum, presentation, roles, selection
 from .catalog import render_catalog, validate_card
 from .engine import Hive, projects
 from .precision import decimal, loads
@@ -50,6 +50,7 @@ def doctor():
         require(workbench.export_board(presentation.snapshot(db), root/"board").exists(), "工作台导出异常")
     return {"version": __version__, "local": "ok", "python": sys.version.split()[0],
             "sqlite": sqlite3.sqlite_version, "codex_on_path": bool(shutil.which("codex")),
+            "default_backend":"desktop", "native_host":"check_in_desktop",
             "login": "not_checked", "model_access": "not_checked", "external": "opt-in",
             "matplotlib": _plot_version()}
 
@@ -69,6 +70,17 @@ def parser():
     cmd("list", "委托与未完成工作")
     cmd("verify", "校验事件链与材料快照")
     cmd("new", "按委托和两项预算开始研究", "spec")
+    commission=cmd("commission","建立共享调查并发表一号委托帖","spec")
+    commission.add_argument("--directed-test", action="store_true", help="明确标记专门的工程测试")
+    member=cmd("member","在当前原生子代理内访问研究社区","project")
+    member.add_argument("key")
+    member.add_argument("operation",choices=community.OPERATIONS)
+    member.add_argument("reference",nargs="?")
+    cmd("invite","协调者发出非强制邀请，正文由标准输入提供","project task")
+    cmd("inbox","原协调会话读取自己的收件箱","project")
+    cmd("screen","登记 AI 初筛建议及依据","project message spec")
+    cmd("neutralize","登记本版独立评分的中性输入","project lead version spec")
+    cmd("handover","原协调会话将同一项目交给指定的新会话，不转交私信","project thread")
     cmd("assess", "按未来验证预算检查替代方案，输入 JSON", "spec")
     cmd("roles", "列出各独立上下文的任务说明")
     cmd("check-card", "检查文章结构和引用编号", "file")
@@ -92,14 +104,27 @@ def parser():
     src.add_argument("--masked", action="store_true", help="确认观察材料已去掉身份与结论")
     cmd("invalidate", "隔离失效材料，传播到引用它的结论", "project source status reason")
     cmd("share", "带出处共享一项公开材料", "project target source")
-    job = cmd("run", "预览独立派工，明确指定 --execute 才调用 Codex", "project spec")
+    job = cmd("run", "预览派工。--execute 默认仅预留 Desktop 工作，由原生宿主实际派出", "project spec")
+    job.add_argument("--backend", choices=("desktop","cli"), default="desktop",
+                      help="仅显式选择 cli 才允许启动 codex exec")
     job.add_argument("--execute", action="store_true")
+    handoff = cmd("desktop", "原生宿主交接。仅从标准输入读取派工票与宿主回执", "project")
+    handoff.add_argument("operation", choices=("launch","attach","poll","follow","sent","settle","abort","retire","pending"))
+    handoff.add_argument("--confirmed-stopped",action="store_true")
+    handoff.allow_abbrev = False
     cmd("propose", "登记线索和依据", "project spec")
     cmd("revise", "保留旧版并交新版本重新核查", "project lead version spec reason")
     for name in ("merge", "unmerge"):
         cmd(name, "归并或还原重复线索，保留两条记录", "project main other reason")
-    note = cmd("post", "发布讨论或追问", "project body")
-    for opt in ("lead", "task", "reply"):
+    threads = cmd("forum","按主题浏览共享讨论，指定帖子编号回看正文与评论","project")
+    threads.add_argument("message",nargs="?")
+    topic = cmd("topic","关闭或重开讨论，不改变研究结论","project message")
+    topic.add_argument("operation",choices=("close","reopen"))
+    topic.add_argument("reason")
+    topic.add_argument("--human",action="store_true")
+    note = cmd("post", "发布主帖或评论。只给 --task 时转发该任务的摘要原文", "project")
+    note.add_argument("body",nargs="?")
+    for opt in ("lead", "task", "reply", "title", "category", "kind"):
         note.add_argument("--" + opt)
     note.add_argument("--sources", nargs="+")
     note.add_argument("--human", action="store_true", help="研究者原话")
@@ -154,6 +179,8 @@ def execute(a):
         require(all(x["status"] == "historical" for x in cards), "仅可输入历史研究重构")
         return {"index": str(render_catalog(cards, Path(a.dest), title="HunchHive", originals=a.originals))}
     store = Hive(a.home, create=c == "init")
+    if c != "member":
+        community.operator_access(store)
     if c in {"init", "verify"}:
         return store.verify()
     if c == "list":
@@ -167,7 +194,26 @@ def execute(a):
         spec = read(a.spec)
         schema(spec, "question budget validation")
         return store.new(**spec)
+    if c == "commission":
+        spec=read(a.spec)
+        schema(spec,"question budget validation opening")
+        require(isinstance(spec["opening"],dict),"请填写一号帖")
+        return store.new(**spec,directed_test=a.directed_test)
     pid = a.project
+    if c == "member":
+        request=read("-") if a.operation in ("post","submit","send","reply") else a.reference
+        return community.run(store,pid,a.key,a.operation,request)
+    if c == "invite":
+        return community.host(store,pid,a.task,sys.stdin.read())
+    if c == "inbox":
+        return community.host(store,pid)
+    if c == "handover":
+        return community.handover(store,pid,a.thread)
+    if c in {"screen","neutralize"}:
+        from . import screening
+        if c=="screen":
+            return screening.screen(store,pid,a.message,read(a.spec))
+        return screening.neutralize(store,pid,a.lead,a.version,read(a.spec))
     if c == "slate":
         return selection.slate(store.get(pid))
     if c == "appraise":
@@ -190,16 +236,31 @@ def execute(a):
     if c == "run":
         spec = read(a.spec)
         if not a.execute:
-            return [dispatch.preview(store, pid, j) for j in spec] if isinstance(spec, list) else dispatch.preview(store, pid, spec)
-        return dispatch.batch(store, pid, spec) if isinstance(spec, list) else dispatch.run(store, pid, spec)
+            preview = desktop.preview if a.backend == "desktop" else dispatch.preview
+            return [preview(store,pid,j) for j in spec] if isinstance(spec,list) else preview(store,pid,spec)
+        submit = dispatch.batch if isinstance(spec,list) else dispatch.run
+        result = submit(store,pid,spec,backend=a.backend)
+        if a.backend == "desktop":
+            return {"status":"reserved", "backend":"desktop", "tickets": result if isinstance(spec,list) else [result]}
+        return result
+    if c == "desktop":
+        if a.operation == "pending":
+            require(not a.confirmed_stopped, "仅退役可确认停止")
+            return desktop.pending(store.get(pid))
+        return desktop.handle(store,pid,a.operation,read("-"),confirmed_stopped=a.confirmed_stopped)
     if c == "propose":
         return store.propose(pid, read(a.spec))
     if c == "revise":
         return store.propose(pid, read(a.spec), lid=a.lead, version=a.version, reason=a.reason)
     if c in {"merge", "unmerge"}:
         return store.merge(pid, a.main, a.other, a.reason, undo=c == "unmerge")
+    if c == "forum":
+        return forum.browse(store.get(pid),a.message)
+    if c == "topic":
+        return forum.change(store,pid,a.message,a.operation,a.reason,human=a.human)
     if c == "post":
-        return store.post(pid, a.body, lid=a.lead, task=a.task, sources=a.sources, reply=a.reply, human=a.human)
+        return store.post(pid, a.body, lid=a.lead, task=a.task, sources=a.sources, reply=a.reply, human=a.human,
+                          title=a.title, category=a.category, kind=a.kind)
     if c == "decide":
         return store.decide(pid, a.lead, a.version, a.decision, a.reason, human=a.human)
     if c in {"pause", "close"}:
@@ -243,7 +304,7 @@ def main():
             print(dumps(result))
         if a.action in ("run", "external-review"):
             replies = result if isinstance(result, list) else [result]
-            if any(r.get("status", "complete") != "complete" for r in replies):
+            if any(r.get("status", "complete") not in ("complete", "reserved") for r in replies):
                 return 1
     except (ValueError, OSError, TypeError, KeyError, sqlite3.Error, OverflowError, RecursionError) as e:
         print(dumps({"error": str(e)}), file=sys.stderr)

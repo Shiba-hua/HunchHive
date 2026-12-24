@@ -1,0 +1,279 @@
+"""Exercise a shared commission with temporary identities. No model calls."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import unittest
+
+from hunchhive import community, desktop, dispatch, forum, presentation, receipts, screening
+from hunchhive.engine import Hive, usage
+from hunchhive.store import dumps
+
+
+class CommunityTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, CODEX_THREAD_ID="controller"))
+        self.enterContext(patch("hunchhive.runtime.call", side_effect=AssertionError("no real model")))
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.s = Hive(self.root / "ledger", create=True)
+        self.pid = self.s.new(
+            "shared question",
+            dict(max_workers=12, max_calls=30, max_minutes=10),
+            dict(gpus=0, hours=1),
+            opening=dict(title="common goal", idea="open to debate", deliverable="evidence", human=True),
+        )["id"]
+        self.sid = self.s.source(
+            self.pid,
+            dict(
+                name="test data",
+                kind="record",
+                uri="urn:sample",
+                license="fixture",
+                version="1",
+                access="public",
+                verification="fixture",
+                status="active",
+            ),
+            b"original text",
+        )["id"]
+        self.a, self.b, self.c = [self.start(i) for i in range(3)]
+
+    def project(self):
+        return self.s.get(self.pid)
+
+    def start(self, i, job=None):
+        key = desktop.reserve(self.s, self.pid, job or dict(sources=[self.sid]))
+        args = desktop.handle(self.s, self.pid, "launch", {"ticket": key})["spawn"]
+        auth = community._PATTERN.search(args["message"])
+        agent = f"thread{i}"
+        desktop.handle(
+            self.s, self.pid, "attach", dict(ticket=key, spawned=dict(agent_id=agent, nickname="Same"))
+        )
+        return dict(key=key, agent=agent, auth=auth[0] if auth else None, task=key["task"], args=args)
+
+    def finish(self, a, summary="done", posts=None):
+        t = self.project()["tasks"][a["task"]]
+        raw = dumps(
+            dict(
+                ticket=t["nonce"],
+                tools_used=["exec_command"],
+                answer=dict(summary=summary, next="keep", posts=posts or []),
+            )
+        )
+        return desktop.handle(
+            self.s,
+            self.pid,
+            "settle",
+            dict(ticket=a["key"], agent_id=a["agent"], closed=dict(previous_status=dict(completed=raw))),
+        )
+
+    def member(self, a, op, data=None):
+        with patch.dict(os.environ, CODEX_THREAD_ID=a["agent"]):
+            return community.run(self.s, self.pid, a["auth"], op, data)
+
+    def test_live_thread_read_reply_and_durable_record(self):
+        self.assertEqual(self.member(self.a, "who")["me"], "T0001")
+        self.assertEqual(self.member(self.a, "topics")[0]["id"], "M001")
+        self.assertIn("open to debate", self.member(self.a, "read", "M001")["topic"]["body"])
+        for x in (self.a, self.b, self.c):
+            self.assertFalse(x["args"]["fork_context"])
+            self.assertIn("shared question", x["args"]["message"])
+        post = self.member(self.b, "post", dict(body="A measurement", title="Question"))
+        self.assertEqual(self.member(self.a, "read", post["id"])["topic"]["alias"], "Same-002@inherit")
+        r = self.member(self.a, "post", dict(reply=post["id"], body="A reply"))
+        self.assertEqual(self.member(self.c, "read", r["id"])["comments"][0]["body"], "A reply")
+        self.assertEqual(usage(self.project())["active"], 3)
+        self.assertEqual(self.finish(self.b)["status"], "complete")
+        self.assertEqual(self.finish(self.a)["status"], "complete")
+        with self.assertRaises(ValueError):
+            self.member(self.a, "topics")
+        receipts.dependencies(self.s, self.project(), messages=[r["id"]])
+        self.assertEqual(self.member(self.c, "read", r["id"])["topic"]["related"], "M001")
+        self.assertEqual(self.s.verify()["integrity"], "ok")
+        self.assertIn("A measurement", desktop.preview(self.s, self.pid, {})["prompt"])
+
+    def test_unrelated_readers_and_exports_have_no_mail(self):
+        marker = "private sample 123456789"
+        mail = self.member(self.b, "send", dict(to="T0001", body=marker))
+        self.assertEqual(self.member(self.a, "inbox")[0]["body"], marker)
+        self.assertEqual(self.member(self.c, "inbox"), [])
+        self.assertEqual(community.host(self.s, self.pid), [])
+        for obj in [
+            self.project(),
+            presentation.snapshot(self.s),
+            desktop.preview(self.s, self.pid, {}),
+            self.member(self.c, "read", "M001"),
+            self.member(self.c, "topics"),
+        ]:
+            self.assertNotIn(marker, dumps(obj))
+            self.assertNotIn(self.a["auth"], dumps(obj))
+        for mode in ("catalog", "workbench", "notes"):
+            d = self.root / mode
+            presentation.export(self.s, self.pid, d, mode)
+            self.assertTrue(all(marker.encode() not in f.read_bytes() for f in d.rglob("*") if f.is_file()))
+        with self.assertRaises(ValueError):
+            self.member(self.c, "reply", dict(mail=mail["mail"], decision="accept", body="test"))
+        with self.assertRaises(ValueError):
+            self.member(self.a, "post", dict(title=marker, body="test"))
+        with self.assertRaises(ValueError):
+            self.s.source(
+                self.pid,
+                dict(
+                    name="test",
+                    kind="record",
+                    uri="urn:another",
+                    license="fixture",
+                    version="1",
+                    access="public",
+                    verification="fixture",
+                    status="active",
+                ),
+                marker.encode(),
+            )
+        self.assertEqual(self.finish(self.a, summary=marker)["status"], "failed")
+        self.assertNotIn(marker, dumps(self.project()))
+
+    def test_live_public_attachments_and_invalidation(self):
+        def material(label, access):
+            return self.s.source(
+                self.pid,
+                dict(
+                    name=label,
+                    kind="record",
+                    uri="urn:" + label,
+                    license="fixture",
+                    version="1",
+                    access=access,
+                    verification="fixture",
+                    status="active",
+                ),
+                ("raw " + label).encode(),
+            )["id"]
+
+        new = material("additional", "public")
+        restricted = material("extra", "authorized")
+        with self.assertRaises(ValueError):
+            self.member(self.a, "source", new)
+        with self.assertRaises(ValueError):
+            desktop.reserve(self.s, self.pid, [dict(sources=[new]), dict(sources=[self.sid])])
+        with self.assertRaises(ValueError):
+            desktop.reserve(self.s, self.pid, dict(sources=[restricted]))
+        m = self.s.post(self.pid, body="additional data", title="shared", sources=[new])
+        self.s.post(self.pid, body="restricted data", title="restricted", sources=[restricted])
+        self.assertEqual(self.member(self.a, "source", new)["text"], "raw additional")
+        self.assertIn("additional data", dumps(self.member(self.b, "read", m["id"])))
+        self.assertNotIn("restricted", dumps(self.member(self.b, "topics")))
+        with self.assertRaises(ValueError):
+            self.member(self.c, "source", restricted)
+        trial = self.member(self.a, "submit", dict(title="new inputs", body=new))
+        self.assertIn(new, forum.root(self.project(), trial["id"])["sources"])
+        self.assertEqual(self.finish(self.b)["status"], "complete")
+        self.s.invalidate(self.pid, new, "withdrawn", "test")
+        self.assertFalse(forum.root(self.project(), trial["id"])["valid"])
+        self.assertFalse(self.project()["tasks"][self.b["task"]]["valid"])
+        self.assertTrue(self.member(self.c, "topics"))
+
+    def test_reject_invitation_keep_sources_post_and_submit(self):
+        m = community.host(self.s, self.pid, self.a["task"], "Please pursue a different direction")
+        self.member(self.a, "reply", dict(mail=m["mail"], decision="decline", body="I will continue my line"))
+        self.assertEqual(community.host(self.s, self.pid)[0]["kind"], "decline")
+        self.assertEqual(self.member(self.a, "source", self.sid)["text"], "original text")
+        self.assertTrue(self.member(self.a, "post", dict(body="contrary", reply="M001")))
+        topic = self.member(self.a, "submit", dict(title="A different approach", body="new data S001"))
+        self.assertTrue(self.member(self.c, "read", topic["id"])["topic"]["submission"])
+        self.assertEqual(self.finish(self.a)["status"], "complete")
+        screening.screen(self.s, self.pid, topic["id"], dict(decision="hold", reason="more data needed"))
+        self.assertEqual(forum.browse(self.project(), topic["id"])["topic"]["screening"]["decision"], "hold")
+        self.assertFalse(self.project()["leads"])
+
+    def test_no_identity_swap_no_preassigned_researchers(self):
+        with patch.dict(os.environ, CODEX_THREAD_ID=self.b["agent"]):
+            with self.assertRaises(ValueError):
+                community.run(self.s, self.pid, self.a["auth"], "who", None)
+            with self.assertRaises(ValueError):
+                community.host(self.s, self.pid)
+            with self.assertRaises(ValueError):
+                community.operator_access(self.s)
+        for job in (
+            dict(focus="push my idea"),
+            dict(role="captain"),
+            dict(role="tool-builder"),
+            dict(messages=[]),
+            dict(follow_up="M001"),
+            dict(lead="HH-001"),
+            dict(parents=["T0001"]),
+        ):
+            with self.assertRaises(ValueError):
+                desktop.reserve(self.s, self.pid, job)
+        with self.assertRaises(ValueError):
+            self.member(self.a, "post", dict(body="spoof", author="T0002", title="spoof"))
+        with self.assertRaises(ValueError):
+            self.member(self.a, "post", dict(body=self.a["auth"], title="private key"))
+        with self.assertRaises(ValueError):
+            self.member(self.a, "send", dict(body="not present", to="T9999"))
+
+    def test_no_blind_member_access_and_no_context_reuse(self):
+        lead = self.s.propose(
+            self.pid,
+            dict(
+                title="claim",
+                claim="claim",
+                test="one",
+                options=None,
+                evidence=[dict(source=self.sid, text="test", locator="row")],
+            ),
+        )["id"]
+        review = self.start(9, dict(role="peer-reviewer", lead=lead, version=1))
+        self.assertIsNone(review["auth"])
+        with self.assertRaises(ValueError):
+            self.member(dict(self.a, agent=review["agent"]), "read", "M001")
+        with self.assertRaises(ValueError):
+            self.s.decide(self.pid, lead, 1, "reject", "agent only")
+        self.assertEqual(self.s.decide(self.pid, lead, 1, "reject", "person", human=True)["status"], "reject")
+
+    def test_stopped_expired_and_retracted_inputs(self):
+        entry = self.member(self.a, "post", dict(title="Test", body="withdrawing contents"))
+        with patch.object(desktop, "_time", return_value=0):
+            with self.assertRaises(ValueError):
+                self.member(self.a, "inbox")
+        self.s.invalidate(self.pid, self.sid, "withdrawn", "test")
+        with self.assertRaises(ValueError):
+            self.member(self.a, "post", dict(title="stop", body="invalid"))
+        self.assertFalse(forum.browse(self.project(), entry["id"])["topic"]["valid"])
+        self.s.pause(self.pid)
+        self.assertEqual(len(dispatch.recover(self.s, self.pid)["pending"]), 3)
+        for a in (self.a, self.b, self.c):
+            self.assertEqual(self.finish(a)["status"], "cancelled")
+        self.assertFalse(usage(self.project())["active"])
+        community.handover(self.s, self.pid, "a-new-host")
+        self.s.resume(self.pid)
+        with self.assertRaises(ValueError):
+            community.host(self.s, self.pid)
+        with patch.dict(os.environ, CODEX_THREAD_ID="a-new-host"):
+            self.assertEqual(community.host(self.s, self.pid), [])
+
+    def test_native_namesakes_and_concurrent_comments(self):
+        with patch.dict(os.environ, CODEX_THREAD_ID=self.a["agent"]):
+
+            def action(i):
+                return community.run(
+                    self.s, self.pid, self.a["auth"], "post", {"reply": "M001", "body": f"entry {i}"}
+                )
+
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                replies = list(pool.map(action, range(8)))
+        self.assertEqual(len(set(m["id"] for m in replies)), 8)
+        self.assertEqual(len(self.member(self.b, "read", "M001")["comments"]), 8)
+
+    def test_corruption_of_live_post_is_detected(self):
+        entry = self.member(self.a, "post", dict(title="Test", body="contents"))
+        row = forum.root(self.project(), entry["id"])
+        (self.s.path / "blobs" / row["live_receipt"]).write_bytes(b"loss")
+        with self.assertRaises(ValueError):
+            self.member(self.b, "read", entry["id"])
+        with self.assertRaises(ValueError):
+            desktop.preview(self.s, self.pid, {})

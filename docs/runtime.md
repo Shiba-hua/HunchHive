@@ -1,5 +1,11 @@
 # Codex 运行时
 
+默认路线见 [Desktop 原生派工](desktop.md)。宿主负责创建、联系和回收子代理，`hh` 在本地保留任务和证据。桌面端没有返回的模型身份和用量不得由协调者补写。
+
+## 仅在明确选择 CLI 时
+
+以下登录检查、子进程组、工具关闭及 JSONL 事件规则仅适用于 `--backend cli`。当前原生路线不运行这些进程。
+
 `hunchhive.runtime.call(prompt, model, *, effort="medium", timeout=180.0, on_start=..., cancelled=...)` 适用于 macOS 和 Linux，要求 Python 3.11 或更新版本。运行时从 `PATH` 的绝对目录查找 Codex，在私有临时工作目录中运行，每次调用使用独立会话。
 
 ## 登录检查与执行

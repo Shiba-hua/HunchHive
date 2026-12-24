@@ -6,7 +6,7 @@ import re
 from copy import deepcopy
 from urllib.parse import urlsplit
 
-from . import evidence, receipts, revisions, rights, selection
+from . import evidence, forum, receipts, revisions, rights, selection
 from .catalog import validate_card
 from .resources import assess, validate_limits, charged, within_allowance
 from .precision import finite
@@ -54,18 +54,29 @@ def active(p):
     return [t for t in p["tasks"].values() if t["status"] in ACTIVE]
 
 
+def call_count(p, model=None):
+    return sum(t.get("calls", 1) for t in p["tasks"].values()
+               if model is None or (t["role"] != "external" and t["model"] == model))
+
+
 def usage(p):
     tokens = {}
     for task in p["tasks"].values():
         for key, value in task.get("usage", {}).items():
             if type(value) is int and value >= 0:
                 tokens[key] = tokens.get(key, 0) + value
-    return dict(calls=len(p["tasks"]), active=len(active(p)), minutes=round(elapsed(p)/60, 4),
+    return dict(calls=call_count(p), active=len(active(p)), minutes=round(elapsed(p)/60, 4),
                 gpu_hours=float(charged(p)), measured_tokens=tokens)
 
 
 def valid_budget(b):
-    schema(b, "max_workers max_calls max_minutes", "max_gpus max_gpu_hours")
+    schema(b, "max_workers max_calls max_minutes", "max_gpus max_gpu_hours model_limits")
+    if "model_limits" in b:
+        limits = b["model_limits"]
+        require(isinstance(limits, dict) and limits and all(
+            isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", name)
+            and type(n) is int and n >= 0 for name, n in limits.items()),
+            "model_limits 须为允许请求的模型名到非负整数调用上限的映射")
     require(type(b["max_workers"]) is int and 1 <= b["max_workers"] <= 128, "并发须在 1 至 128 之间")
     require(type(b["max_calls"]) is int and b["max_calls"] > 0, "调查调用数须为正整数")
     for key in ("max_minutes", "max_gpu_hours"):
@@ -132,7 +143,7 @@ def _invalidate(p, affected, reason):
             _interrupt(p, lead["id"], reason)
             _retire(lead, "invalid", reason)
     for t in p["tasks"].values():
-        if set(t["sources"]) & bad:
+        if bad.intersection(forum.inputs(t)):
             t["valid"] = False
             _stop(t, reason)
     for allocation in p.get("allocations", []):
@@ -152,7 +163,7 @@ def _url(uri):
 
 
 class Hive(Store):
-    def new(self, question, budget, validation):
+    def new(self, question, budget, validation, *, opening=None, directed_test=False):
         question = string(question, "研究委托")
         budget = valid_budget(budget)
         validate_limits(validation)
@@ -162,6 +173,11 @@ class Hive(Store):
                      status="running", elapsed=0.0, since=now(), gpu_hours=0, sources={}, blobs=[],
                      leads={}, tasks={}, messages=[], events=[], merges=[], created_at=now())
             self.save(db, p, "new", "已登记委托和两项资源上限")
+            if opening is not None:
+                from . import community
+                message = community.setup(db,p,opening)
+                p["community"]["directed_test"] = directed_test
+                self._post_in(db,p,**message)
         return {"id": pid}
 
     def pause(self, pid, *, finish=False):
@@ -215,6 +231,9 @@ class Hive(Store):
         with self.transaction() as db:
             p = self.read(db, pid)
             require(p["status"] != "closed" or meta["status"] in INVALID, "项目已结束")
+            if meta["status"] not in INVALID:
+                from . import community
+                community.check_material(db, raw, view, meta)
             index = rights.Index(db)
             parents = distinct(meta.get("parents", []))
             if "reference" in meta and meta["status"] == "active":
@@ -293,7 +312,7 @@ class Hive(Store):
                 require(t["valid"] and t["status"] == "complete", "上游工作无效")
                 if t["lead"]:
                     require(t["version"] == p["leads"][t["lead"]]["version"], "上游工作对应旧版本")
-                refs.extend(t["sources"])
+                refs.extend(forum.inputs(t))
             receipts.dependencies(self, p, tasks=spec.get("origin", []))
             if "direct" in spec:
                 s = _use(p, spec["direct"])
@@ -338,44 +357,75 @@ class Hive(Store):
             self.save(db, p, "propose" if ver == 1 else "revise", f"{lid} v{ver} · {record['title']}")
             return {"id": lid, "version": ver, "resources": estimate}
 
-    def post(self, pid, body, *, lid=None, task=None, sources=None, reply=None, human=False):
+    def post(self, pid, body=None, *, lid=None, task=None, sources=None, reply=None, human=False,
+             title=None, category=None, kind=None):
         require(type(human) is bool, "研究者确认须为布尔值")
         with self.transaction() as db:
             p = self.read(db, pid)
-            author = "研究者" if human else "Codex"
-            ids = set(distinct(sources or []))
-            if task:
-                t = field(p["tasks"], task)
-                require(not human and t["status"] == "complete" and t["valid"], "任务无效")
-                require("answer" in t, "外审记录请注明来源后单独讨论")
-                if t["lead"]:
-                    require(lid in (None, t["lead"]) and p["leads"][t["lead"]]["version"] == t["version"],
-                            "不能把其他线索或旧版意见转发为本版意见")
-                    lid = t["lead"]
+            return self._post_in(db,p,body,lid=lid,task=task,sources=sources,reply=reply,human=human,
+                                 title=title,category=category,kind=kind)
+
+    def _post_in(self,db,p,body=None,*,lid=None,task=None,sources=None,reply=None,human=False,
+                 title=None,category=None,kind=None,authored=None,opening=False,related=None,
+                 submission=False,live=None):
+        pid=p["id"]
+        author = "研究者" if human else "Codex"
+        ids = set(distinct(sources or []))
+        if live is not None:
+            require(not task and not human and live["live"] and live["role"]=="researcher",
+                    "实时发帖必须来自活跃研究成员")
+            author=live["id"]
+            ids.update(forum.inputs(live))
+        if task:
+            t = field(p["tasks"], task)
+            require(not human and t["status"] == "complete" and t["valid"], "任务无效")
+            require("answer" in t, "外审记录请注明来源后单独讨论")
+            if t["lead"]:
+                require(lid in (None, t["lead"]) and p["leads"][t["lead"]]["version"] == t["version"],
+                        "不能把其他线索或旧版意见转发为本版意见")
+                lid = t["lead"]
+            if body is None:
+                body = t["answer"]["summary"]
+            if authored is not None:
+                require(t["role"]=="researcher" and authored in t["answer"]["posts"] and
+                        body==authored["body"] and reply==authored.get("reply"),"成员回执没有这条发言")
+            else:
                 require(body in [t["answer"]["summary"], t["answer"].get("next")], "转发须保留原话")
-                ids.update(t["sources"])
-                author = task
-            receipts.dependencies(self, p, tasks=[task] if task else [], messages=[reply] if reply else [])
-            if reply:
-                prev = next((n for n in p["messages"] if n["id"] == reply), None)
-                require(prev and prev["valid"], "找不到有效讨论")
-                if prev["lead"]:
-                    require(p["leads"][prev["lead"]]["version"] == prev["version"] and
-                            lid in (None, prev["lead"]), "讨论来自另一条线索或旧版")
-                ids.update(prev["sources"])
-                lid = lid or prev["lead"]
-            lead = field(p["leads"], lid) if lid else None
-            if lead:
-                ids.update(_ids(lead))
-            for k in ids:
-                _use(p, k)
-            rights.Index(db).verify_inputs(pid, ids, store=self)
-            mid = f"M{1+len(p['messages']):03d}"
-            msg = dict(id=mid, author=author, body=string(body), lead=lid, reply=reply, at=now(),
-                       version=lead["version"] if lead else None, sources=sorted(ids), valid=True)
-            p["messages"].append(msg)
-            self.save(db, p, "post", f"{mid} · {author}" + (f" → {lid}" if lid else ""))
-            return msg
+            ids.update(forum.inputs(t))
+            author = task
+        receipts.dependencies(self, p, tasks=[task] if task else [], messages=[reply] if reply else [])
+        if reply is not None:
+            prev = next((n for n in p["messages"] if n["id"] == reply), None)
+            require(prev and prev["valid"], "找不到有效讨论")
+            if prev["lead"]:
+                require(p["leads"][prev["lead"]]["version"] == prev["version"] and
+                        lid in (None, prev["lead"]), "讨论来自另一条线索或旧版")
+            ids.update(prev["sources"])
+            lid = lid or prev["lead"]
+        lead = field(p["leads"], lid) if lid else None
+        if lead:
+            ids.update(_ids(lead))
+        for k in ids:
+            _use(p, k)
+        rights.Index(db).verify_inputs(pid, ids, store=self)
+        mid = f"M{1+len(p['messages']):03d}"
+        details = forum.fields(p,mid,string(body),reply,title,category,kind)
+        msg = dict(id=mid, author=author, body=string(body), lead=lid, reply=reply, at=now(),
+                   version=lead["version"] if lead else None, sources=sorted(ids), valid=True, **details)
+        if opening:
+            msg["opening"]=True
+        if related:
+            msg["related"]=related
+        if submission:
+            msg["submission"]=True
+        if live is not None:
+            msg["live"]=True
+            record={k:v for k,v in msg.items() if k not in {"valid","state","changes"}}
+            msg["live_receipt"]=_log_blob(self,p,dumps(record).encode())
+            live.setdefault("posted",[]).append(mid)
+        p["messages"].append(msg)
+        self.save(db, p, "post", f"{mid} · {author}" + (f" · {lid}" if lid else ""))
+        return msg
 
     def share(self, pid, target, sid):
         """Copy an explicit immutable material and its provenance; never forward a whole workspace."""
@@ -454,6 +504,8 @@ class Hive(Store):
             p = self.read(db, pid)
             lead = field(p["leads"], lid, "线索")
             require(lead["version"] == version and not lead.get("merged_into"), "版本已改变或线索已合并")
+            if "community" in p and action != "nominate":
+                require(human is True,"正式研究委托中仅研究者可采纳、搁置、否决或重开，初筛使用 screen")
             require(lead["status"] != "invalid" or (action == "reopen" and human and lead.get("human_hold")),
                     "材料已失效，应重新核查")
             if action in {"endorse", "finding"}:
@@ -461,6 +513,11 @@ class Hive(Store):
             if action == "finding":
                 require(lead["direct"] and lead["status"] == "endorsed", "仅直接实验支持且已认可的主张可标为发现")
             if action in {"endorse", "finding", "nominate"}:
+                if "community" in p:
+                    from . import screening
+                    require(not p["community"].get("directed_test"), "定向工程测试不能产生正式候选")
+                    screening.check_candidate(p,lead)
+                    receipts.dependencies(self,p,messages=list(lead.get("submissions",{})))
                 require(lead["status"] not in {"hold", "reject"}, "先重新打开线索")
                 require(not any(t["lead"] == lid for t in active(p)), "核查尚未完成")
                 from . import rights

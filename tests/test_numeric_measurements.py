@@ -101,7 +101,7 @@ class NumericMeasurements(unittest.TestCase):
         self.assertIn("容差", cli("propose", pid, "-", text=invalid, code=2)["error"])
         lid = cli("propose", pid, "-", text=spec)["id"]
         job = dict(model="fixture", role="re-measurer", sources=[sid], lead=lid, version=1, focus="time")
-        task = cli("run", pid, "-", "--execute", text=json.dumps(job))
+        task = cli("run", pid, "-", "--backend", "cli", "--execute", text=json.dumps(job))
         self.assertEqual(task["status"], "complete")
         reopened = Hive(home)
         project = reopened.get(pid)

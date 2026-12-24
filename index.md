@@ -3,6 +3,8 @@
 ## 使用
 
 - [入口](README.md) 介绍委托条件、离线阅读和使用边界。
+- [Desktop 原生派工和共享论坛](docs/desktop.md) 说明启动、重新派出、帖子和资源核对。
+- [需求偏差核查](docs/validation/desktop.md) 对比旧版、当前实现及未验证事项。
 - [安装](docs/install.md) 说明在 Codex 中安装、升级、自检和卸载的方法。
 - [操作手册](docs/operations.md) 说明委托、调查、复核、暂停与归档。
 - [Codex 操作规程](skills/hunchhive/SKILL.md) 供协调者按当前研究问题调度。

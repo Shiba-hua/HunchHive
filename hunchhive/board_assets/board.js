@@ -28,18 +28,33 @@ const statuses = {
   support: "支持", challenge: "提出反证", uncertain: "待核查",
 };
 const roles = {
+  researcher: "自主研究者",
   observer: "观察员", revisit: "复查员", compare: "比较分析员",
   coordinator: "协调者", captain: "领队", "tool-builder": "工具开发者",
   librarian: "资料员", "peer-reviewer": "同行评审者", "red-team": "红队",
   "grave-digger": "旧案复查员", auditor: "审计员", "mock-grader": "模拟评分员",
-  "re-measurer": "复测员", "safety-reader": "安全审阅员",
+  "re-measurer": "复测员", "safety-reader": "安全审阅员", external: "外审",
+};
+const backends = { desktop: "Codex Desktop 原生子代理", cli: "Codex CLI", external: "外审" };
+const nativePhases = {
+  reserved: "已预留", launching: "已交给宿主，待返回 ID", attached: "已关联",
+  closed: "已关闭", abandoned: "已放弃",
+};
+const toolPolicies = {
+  community_only: "允许访问本组论坛和本人私信；不授权其他工具。",
+  instructed_no_tools: "仅通过指令要求不使用工具，无法保证工具隔离。",
+  open: "工具开放，实际权限由宿主决定。",
 };
 const events = {
   new: "登记委托", paused: "暂停调查", closed: "结束调查", resume: "恢复调查",
   source: "登记资料", invalidate: "标记资料失效",
   propose: "提出线索", revise: "修订线索", decision: "线索决定",
-  post: "论坛发言", receive: "接收资料", share: "共享资料", merge: "合并线索", unmerge: "撤销合并",
+  post: "论坛发言", "topic-state": "变更主题状态", receive: "接收资料", share: "共享资料", merge: "合并线索", unmerge: "撤销合并",
+  "live-read": "工作中查阅讨论", screen: "研究线索初筛",
+  "live-source": "查阅新增资料", handover: "交接主持会话", neutralize: "登记中性稿",
   dispatch: "分派任务", start: "启动任务", settle: "结算任务", recover: "核实任务退出",
+  "native-launch": "向宿主提交启动请求", "native-attach": "关联原生子代理", "native-follow": "同线程追问",
+  "native-sent": "追问已提交",
   reserve: "预留算力", release: "结算算力",
   "external-disposition": "处置外审意见", external: "登记外审", "external-start": "启动外审", "external-end": "结束外审",
   "task-started": "任务开始", "task-finished": "任务结束",
@@ -78,6 +93,14 @@ function known(dictionary, key) {
 
 function roleName(role) {
   return known(roles, role);
+}
+
+function taskBackend(task) {
+  return task.role === "external" ? "external" : task.backend || "cli";
+}
+
+function requestName(model) {
+  return model === "inherit" ? "继承主会话" : model;
 }
 
 function badge(status, label = known(statuses, status || "未记录")) {
@@ -162,7 +185,7 @@ function projectIndex(projects, current) {
     if (project === current) anchor.setAttribute("aria-current", "true");
     const index = node("span", "project-meta", project.id);
     index.append(badge(project.status));
-    anchor.append(index, node("span", "project-name", project.question || "研究问题未记录"));
+    anchor.append(index, node("span", "project-name", project.displayTitle));
     const entry = node("li");
     entry.append(anchor);
     entries.append(entry);
@@ -247,11 +270,23 @@ function recordSection(key, title, body) {
   return disclosure;
 }
 
-function budgetPanel(project) {
+function modelCalls(project) {
+  const limits = project.budget?.model_limits;
+  if (!limits) return [];
+  const used = new Map();
+  for (const task of list(project.tasks)) {
+    if (taskBackend(task) === "external") continue;
+    const name = task.requested_model;
+    used.set(name, (used.get(name) || 0) + (task.calls ?? 1));
+  }
+  return Object.entries(limits).map(([name, limit]) => [name, used.get(name) || 0, limit]);
+}
+
+function budgetPanel(project, calls = modelCalls(project)) {
   const panel = node("section", "budget");
   const values = [
     ["活跃任务 / 并发上限", project.usage?.active, project.budget?.max_workers],
-    ["已用调用 / 调用上限", project.usage?.calls, project.budget?.max_calls],
+    ["已用调用额度 / 上限", project.usage?.calls, project.budget?.max_calls],
     ["已用分钟 / 分钟上限", project.usage?.minutes, project.budget?.max_minutes],
   ];
   const metrics = node("dl", "metrics");
@@ -263,6 +298,15 @@ function budgetPanel(project) {
     metrics.append(item);
   }
   panel.append(node("h2", "", "调查预算"), metrics);
+  if (calls.length) {
+    const models = node("div", "record-meta budget-meta model-limits");
+    models.append(node("strong", "", "各请求模型的已用次数 / 上限"));
+    for (const [name, used, limit] of calls) {
+      labeled(models, requestName(name), count(used) + " / " + count(limit));
+    }
+    models.append(node("span", "", "按预留额度计，含失败，不含外审"));
+    panel.append(models);
+  }
   const compute = node("div", "record-meta budget-meta");
   const { max_gpus, max_gpu_hours } = project.budget || {};
   if (Number.isFinite(max_gpus)) labeled(compute, "GPU 上限", count(max_gpus) + " 卡");
@@ -326,7 +370,12 @@ function eventDetail(event) {
   const detail = event.detail || "";
   const statusIndex = { settle: 2, "external-end": 2, external: 2, "task-finished": 2 };
   const parts = detail.split(" · ");
+  if (event.type === "screen" && parts.length > 1) parts[1] = known(screeningLabels, parts[1]);
+  if (event.type === "topic-state" && parts.length > 1) {
+    parts[1] = known({ open: "重新开启", closed: "已关闭" }, parts[1]);
+  }
   if (parts.length > 1 && ["dispatch", "settle"].includes(event.type)) parts[1] = roleName(parts[1]);
+  if (event.type === "dispatch" && parts.length >= 3) parts[2] = requestName(parts[2]);
   if (Object.hasOwn(statusIndex, event.type)) {
     const i = statusIndex[event.type];
     if (parts.length > i) parts[i] = known(statuses, parts[i]);
@@ -343,7 +392,8 @@ function eventDetail(event) {
 
 function eventLink(project, event) {
   const id = (event.detail || "").split(/[\s·]/, 1)[0];
-  if (["dispatch", "start", "settle"].includes(event.type) && list(project.tasks).some((task) => task.id === id)) {
+  if (["dispatch", "start", "settle", "native-launch", "native-attach", "native-follow"].includes(event.type)
+      && list(project.tasks).some((task) => task.id === id)) {
     return taskLink(project, id);
   }
   if (["propose", "revise", "decision", "merge", "unmerge"].includes(event.type)
@@ -354,7 +404,7 @@ function eventLink(project, event) {
     const source = list(project.sources).find((item) => item.id === id);
     if (source) return sourceLink(project, source);
   }
-  if (event.type === "post") {
+  if (["post", "topic-state", "screen"].includes(event.type)) {
     const message = list(project.messages).find((item) => item.id === id);
     if (message) return messageLink(project, message);
   }
@@ -367,8 +417,11 @@ function eventRow(project, event) {
   meta.append(stamp(event.at, "small"));
   const target = eventLink(project, event);
   if (target) meta.append(target);
-  item.append(meta, node("h3", "", known(events, event.type) || "事件"),
-    node("p", "prose", eventDetail(event)));
+  item.append(meta, node("h3", "", known(events, event.type) || "事件"));
+  const detail = eventDetail(event);
+  if (!["native-launch", "native-attach"].includes(event.type) || detail !== target?.textContent) {
+    item.append(node("p", "prose", detail));
+  }
   return item;
 }
 
@@ -379,7 +432,7 @@ function timeline(project) {
   return panel;
 }
 
-function overview(project) {
+function overview(project, calls) {
   const content = node("div", "overview stack");
   const leads = list(project.leads);
   const leadPane = pane("研究线索", "", link("查看全部", route(project, "leads"), "quiet-link"));
@@ -389,7 +442,7 @@ function overview(project) {
     (event) => eventRow(project, event), "尚无活动记录。", "timeline");
   const split = node("div", "overview-grid");
   split.append(leadPane, activity);
-  content.append(budgetPanel(project), validationPanel(project), allocationsPanel(project), split);
+  content.append(budgetPanel(project, calls), validationPanel(project), allocationsPanel(project), split);
   return content;
 }
 
@@ -433,6 +486,67 @@ function taskMetadata(project) {
   return metadata;
 }
 
+function specialtyLine(text) {
+  const chars = Array.from(text.trim().replace(/\s+/g, " "));
+  return node("p", "specialty", "自述兴趣与专长　" + chars.slice(0, 64).join("") + (chars.length > 64 ? "…" : ""));
+}
+
+function taskRecord(project, task, logged) {
+  const item = node("li", "task record");
+  const title = node("div", "record-head");
+  const label = node("h3", "", task.alias || roleName(task.role) || "角色未记录");
+  if (task.alias && task.role) label.append(node("span", "task-role", roleName(task.role)));
+  if (task.id) label.prepend(taskLink(project, task.id), " · ");
+  title.append(label, badge(task.status));
+
+  const backend = taskBackend(task);
+  // Only old CLI snapshots used an unsuffixed model as the observed name.
+  const suffix = "（请求）";
+  const marked = typeof task.model === "string" && task.model.endsWith(suffix);
+  const legacy = !task.backend && backend === "cli" && !marked && !task.requested_model
+    && !Object.hasOwn(task, "actual_model") && task.identity !== "unverified";
+  const model = marked ? task.model.slice(0, -suffix.length) : task.model;
+  const requested = task.requested_model || (legacy ? logged?.requested : model || logged?.requested);
+  const observed = task.actual_model || (legacy ? task.model : null);
+  const dispatch = node("div", "record-meta dispatch");
+  labeled(dispatch, "后端", node("strong", "", known(backends, backend)));
+  if (backend === "external") {
+    labeled(dispatch, "外审服务", requested);
+  } else {
+    labeled(dispatch, "请求模型", requestName(requested));
+    labeled(dispatch, "请求档位", task.requested_effort || "未记录");
+  }
+  labeled(dispatch, "实际模型", observed || "未核实");
+  if (observed && backend !== "external") {
+    if (task.identity === "mismatch" || (requested && requested !== "inherit" && observed !== requested)) {
+      dispatch.append(badge("failed", "模型不符"));
+    } else if (task.identity === "matched") {
+      dispatch.append(node("span", "", "已核实，与请求一致"));
+    } else {
+      dispatch.append(node("span", "", "未核实"));
+    }
+  }
+  if (task.valid === false) dispatch.append(badge("invalid"));
+  if (task.version != null) labeled(dispatch, "线索版本", "v" + task.version);
+  item.append(title);
+  if (task.specialty?.trim()) item.append(specialtyLine(task.specialty));
+  item.append(dispatch);
+  if (backend === "desktop") {
+    const native = node("div", "record-meta native-dispatch");
+    labeled(native, "派工阶段", nativePhases[task.native_phase] || "未记录");
+    labeled(native, "子代理 ID", node("code", "identifier", task.agent_id || "未记录"));
+    labeled(native, "计入预算的调用额度", count(task.calls ?? 1) + " 次"
+      + (task.has_follow_up ? "（含同线程追问，按两次预留）" : ""));
+    labeled(native, "工具策略", toolPolicies[task.tool_policy] || "未记录");
+    item.append(native);
+  }
+  return item;
+}
+
+function observationNote() {
+  return node("p", "observation-note", "原始观察未经复核时，不能仅凭任务标为“已完成”就认定主张成立。");
+}
+
 function team(project, selected) {
   const content = pane("研究任务");
   const tasks = newest(list(project.tasks), "updated_at");
@@ -441,30 +555,15 @@ function team(project, selected) {
     content.append(empty("在当前记录中找不到任务 " + selected + "。"));
   }
   entryList(content, tasks, (task) => {
-    const item = node("li", "task record");
-    if (task.id === selected) item.dataset.target = "true";
-    const title = node("div", "record-head");
-    const label = node("h3", "", roleName(task.role) || "角色未记录");
-    if (task.id) label.prepend(taskLink(project, task.id), " · ");
-    title.append(label, badge(task.status));
-    const meta = node("div", "record-meta");
-    const requestSuffix = "（请求）";
-    const legacyRequest = typeof task.model === "string" && task.model.endsWith(requestSuffix);
     const logged = metadata.get(task.id);
-    const requested = task.requested_model || logged?.requested
-      || (legacyRequest ? task.model.slice(0, -requestSuffix.length) : null);
-    const observed = task.actual_model || (legacyRequest ? null : task.model);
-    if (observed) labeled(meta, "实际模型", observed);
-    if (!observed && task.identity === "unverified") labeled(meta, "实际模型", "回执未报告");
-    if (task.identity === "mismatch") meta.append(badge("模型不符"));
-    if (requested) labeled(meta, "请求模型", requested);
-    if (task.valid === false) meta.append(badge("invalid"));
+    const item = taskRecord(project, task, logged);
+    if (task.id === selected) item.dataset.target = "true";
+    const meta = node("div", "record-meta");
     if (task.lead) meta.append(relatedLead(project, task.lead));
-    if (task.version != null) labeled(meta, "线索版本", "v" + task.version);
     const started = task.started_at || logged?.started;
     if (started) labeled(meta, "启动", stamp(started));
     if (task.updated_at) labeled(meta, "更新", stamp(task.updated_at));
-    item.append(title, meta);
+    if (meta.childElementCount) item.append(meta);
     if (task.summary) item.append(node("p", "prose", task.summary));
     appendSources(item, project, task.sources, "任务资料");
 
@@ -480,92 +579,491 @@ function team(project, selected) {
         row.append(detail);
         entries.append(row);
       }
-      item.append(recordSection("observations:" + task.id, "查看观察 · " + observations.length, entries));
+      item.append(observationNote(), recordSection("observations:" + task.id, "查看观察 · " + observations.length, entries));
     }
     return item;
   }, "尚未登记任务。");
   return content;
 }
 
-function messageLink(project, message) {
-  return link(message.id, route(project, "forum", {
-    ...(message.lead ? { lead: message.lead } : {}), message: message.id,
-  }), "inline-link identifier");
+function messageLink(project, message, scope = message.lead ? { lead: message.lead } : {}, label = message.id) {
+  return link(label, route(project, "forum", { ...scope, message: message.id }), "inline-link identifier");
 }
 
-function threadOrder(messages) {
-  const ids = new Set(messages.map((message) => message.id).filter(Boolean));
-  const replies = new Map();
-  const roots = [];
-  for (const message of newest(messages, "at")) {
-    if (!ids.has(message.reply)) {
-      roots.push(message);
-    } else {
-      if (!replies.has(message.reply)) replies.set(message.reply, []);
-      replies.get(message.reply).push(message);
-    }
-  }
+const activityFormat = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+const forumTime = item => Date.parse(item.at) || 0;
+const isOpening = post => post.opening === true && post.id === "M001" && !post.reply;
+const screeningLabels = {
+  advance: "初筛通过", hold: "初筛暂缓", reject: "初筛未入选", merge: "初筛合并",
+};
 
-  const order = [];
-  const visited = new Set();
-  // Traversing iteratively keeps long threads usable and tolerates incomplete snapshots.
-  for (const root of [...roots, ...messages]) {
-    const pending = [root];
-    while (pending.length) {
-      const message = pending.pop();
-      if (visited.has(message)) continue;
-      visited.add(message);
-      order.push(message);
-      pending.push(...(replies.get(message.id) || []));
-    }
-  }
-  return order;
+function screeningOf(post) {
+  return post.valid !== false && publicRecord(post.screening) && Object.hasOwn(screeningLabels, post.screening.decision)
+    ? post.screening : null;
 }
 
-function forum(project, leadId, selected) {
-  const lead = leadId && list(project.leads).find((entry) => entry.id === leadId);
-  const clearFilter = leadId && link("查看全部讨论", route(project, "forum"), "quiet-link");
-  const content = pane(leadId ? "线索讨论" : "研究论坛", "", clearFilter);
-  if (leadId) {
-    if (!lead) {
-      content.append(empty("在当前记录中找不到该线索。"));
-      return content;
+function forumTopics(project) {
+  const messages = list(project.messages);
+  const byId = new Map(messages.filter(m => m.id).map(m => [m.id, m]));
+  const roots = new Map();
+  const groups = new Map();
+  // A legacy reply can precede its parent in a snapshot. Memoize paths and stop at cycles.
+  for (const message of messages) {
+    const path = new Set();
+    let root = message;
+    while (!roots.has(root) && !path.has(root)) {
+      path.add(root);
+      const parent = byId.get(root.thread) || byId.get(root.reply);
+      if (!parent) break;
+      root = parent;
     }
-    const context = node("p", "forum-context");
-    context.append(relatedLead(project, leadId), " · ", lead.title || "线索标题未记录");
+    root = roots.get(root) || root;
+    for (const post of path) roots.set(post, root);
+    if (!groups.has(root)) groups.set(root, []);
+    if (message !== root) groups.get(root).push(message);
+  }
+
+  const topics = [];
+  messages.forEach((root, index) => {
+    if (!groups.has(root)) return;
+    const replies = groups.get(root).sort((a, b) => forumTime(a) - forumTime(b));
+    const changes = list(root.changes).filter(publicRecord);
+    const posts = [root, ...replies];
+    const screenings = posts.map(screeningOf).filter(Boolean);
+    const activity = [...posts, ...changes, ...screenings];
+    const latest = activity.reduce((last, item) => forumTime(item) >= forumTime(last) ? item : last);
+    const leads = new Set([...posts, ...screenings].map(m => m.lead).filter(Boolean));
+    const participants = new Map();
+    for (const post of posts) {
+      const id = post.author || post.alias;
+      if (id && (!participants.has(id) || post.alias)) participants.set(id, post);
+    }
+    const authors = [...participants.values()];
+    let title = root.valid === false ? "已失效的主题" : (root.title || "").trim();
+    if (!title) {
+      const firstLine = Array.from((root.body || "").trim().split(/\r?\n/, 1)[0]);
+      title = firstLine.slice(0, 90).join("") + (firstLine.length > 90 ? "…" : "") || "未命名主题";
+    }
+    topics.push({ root, replies, changes, posts, latest, leads, authors, title,
+      key: root.id || "~" + index, state: root.state === "closed" ? "closed" : "open" });
+  });
+  return topics.reverse().sort((a, b) => Number(isOpening(b.root)) - Number(isOpening(a.root))
+    || forumTime(b.latest) - forumTime(a.latest));
+}
+
+function authorName(ctx, post) {
+  const task = ctx.tasks.get(post.author);
+  const alias = post.valid !== false && (post.alias || task?.alias);
+  return alias || roleName(task?.role || post.author) || "作者未记录";
+}
+
+function forumAuthor(ctx, post) {
+  const name = authorName(ctx, post);
+  if (!ctx.tasks.has(post.author)) return node("span", "forum-author", name);
+  const byline = link(name, route(ctx.project, "team", { task: post.author }), "forum-author inline-link");
+  byline.append(" ", node("span", "identifier", post.author));
+  return byline;
+}
+
+function appendBylineNote(container, ctx, topics) {
+  const names = topics.flatMap(topic => topic.posts.map(post => authorName(ctx, post)));
+  if (!names.some(name => name.includes("@"))) return;
+  const note = node("p", "forum-note", "署名中的模型为请求型号，实报状态见");
+  note.append(link("研究分工", route(ctx.project, "team")), "。");
+  if (names.some(name => name.endsWith("@inherit"))) {
+    note.append(" @inherit 仅表示继承主会话，无法据此确定型号。");
+  }
+  container.append(note);
+}
+
+function forumTint(text) {
+  let value = 0;
+  for (const char of text) value = (value * 31 + char.codePointAt(0)) >>> 0;
+  return String(((value ^ (value >>> 16)) >>> 0) % 6);
+}
+
+function authorMark(ctx, post) {
+  const name = authorName(ctx, post);
+  const serial = /[-_](\d{3})@/.exec(name)?.[1];
+  const mark = node("span", "author-mark", Array.from(name)[0].toUpperCase() + (serial ? Number(serial) : ""));
+  if (serial && Number(serial) >= 10) mark.classList.add("numbered");
+  mark.dataset.tint = forumTint(post.author || name);
+  mark.title = ctx.tasks.has(post.author) ? name + " " + post.author : name;
+  mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", mark.title);
+  return mark;
+}
+
+function forumTag(text) {
+  const tag = node("span", "forum-tag", text);
+  tag.dataset.tint = forumTint(text);
+  return tag;
+}
+
+function topicState(topic) {
+  const state = node("span", "topic-state", topic.state === "closed" ? "已关闭" : "开启中");
+  state.dataset.state = topic.state;
+  return state;
+}
+
+function topicMeta(ctx, topic) {
+  const { root } = topic;
+  const meta = node("div", "topic-meta");
+  if (isOpening(root)) meta.append(node("span", "topic-pin", "置顶 · 委托一号帖"));
+  if (root.valid !== false && root.category && !(isOpening(root) && root.category === "研究委托")) {
+    meta.append(forumTag(root.category));
+  }
+  meta.append(topicState(topic));
+  const original = ctx.byId.get(root.related);
+  if (root.valid !== false && original && original !== topic && original.root.valid !== false) {
+    const origin = link("原帖 " + original.key, route(ctx.project, "forum", { ...ctx.scope, thread: original.key }),
+      "inline-link topic-origin");
+    origin.title = original.title;
+    meta.append(origin);
+  }
+  return meta;
+}
+
+function appendPostLabels(container, post) {
+  if (post.valid === false) return;
+  if (post.live === true) container.append(node("span", "post-live", "工作中发言"));
+  if (post.submission === true) container.append(node("span", "post-submission", "研究线索提交"));
+}
+
+function topicRow(ctx, topic, outsideFilter) {
+  const { scope } = ctx;
+  const { root, authors, title, replies, latest, key } = topic;
+  const row = node("li", "topic-row");
+  if (isOpening(root)) row.classList.add("opening");
+  const summary = node("div", "topic-summary");
+  const heading = node("h3");
+  const address = route(ctx.project, "forum", { ...scope, thread: key });
+  heading.append(link(title, address, "topic-title"));
+  const meta = topicMeta(ctx, topic);
+  if (outsideFilter) meta.append(node("span", "filter-note", "不计入筛选结果"));
+  if (root.id) meta.append(node("span", "identifier", root.id));
+  meta.append(forumAuthor(ctx, root));
+  appendPostLabels(meta, root);
+  const screening = screeningOf(root);
+  if (screening) meta.append(node("span", "screening-label", screeningLabels[screening.decision]));
+  for (const id of topic.leads) meta.append(relatedLead(ctx.project, id));
+  summary.append(heading, meta);
+
+  const people = node("div", "topic-people");
+  for (const author of authors.length > 4 ? authors.slice(0, 3) : authors) people.append(authorMark(ctx, author));
+  if (authors.length > 4) {
+    const others = node("span", "more-authors", "+" + count(authors.length - 3));
+    others.title = authors.slice(3).map(post => forumAuthor(ctx, post).textContent).join("、");
+    others.setAttribute("aria-label", "其他参与者 " + others.title);
+    people.append(others);
+  }
+  const lastReply = replies.at(-1)?.id;
+  const total = link(count(replies.length), lastReply
+    ? route(ctx.project, "forum", { ...scope, message: lastReply }) : address, "reply-count");
+  total.setAttribute("aria-label", count(replies.length) + " 条回复" + (lastReply ? "，查看最后一条" : ""));
+  const recent = stamp(latest.at, "topic-activity");
+  if (recent.dateTime) {
+    recent.title = "最近活动 " + recent.textContent;
+    recent.textContent = activityFormat.format(new Date(latest.at));
+  }
+  row.append(summary, people, total, recent);
+  return row;
+}
+
+function searchKey(text) {
+  return text.normalize("NFKC").toLowerCase();
+}
+
+function topicSearchText(ctx, topic) {
+  const fields = [topic.title, ...topic.leads];
+  if (isOpening(topic.root)) fields.push("委托一号帖");
+  for (const post of topic.posts) {
+    fields.push(post.id, post.author, authorName(ctx, post), roleName(ctx.tasks.get(post.author)?.role));
+    if (post.valid === false) continue;
+    fields.push(post.category, post.kind, post.body);
+    if (ctx.byId.has(post.related)) fields.push(post.related);
+    if (post.live === true) fields.push("工作中发言");
+    if (post.submission === true) fields.push("研究线索提交");
+    const screening = screeningOf(post);
+    if (screening) fields.push(screeningLabels[screening.decision], screening.reason);
+  }
+  return searchKey(fields.join("\n"));
+}
+
+function topicIndex(ctx, topics) {
+  const { project, scope } = ctx;
+  const opening = topics.find(topic => isOpening(topic.root));
+  const candidates = scope.lead ? topics.filter(topic => topic.leads.has(scope.lead)) : topics;
+  const content = node("section", "forum-index");
+  const toolbar = node("header", "forum-toolbar");
+  const search = node("input", "forum-search");
+  search.type = "search";
+  search.placeholder = "搜索主题、评论或作者";
+  search.setAttribute("aria-label", "搜索标题、正文、评论或作者");
+  search.autocomplete = "off";
+  search.value = scope.q || "";
+  const box = node("label", "search-box");
+  box.append(search);
+  toolbar.append(node("h2", "", "讨论主题"), box);
+  content.append(toolbar);
+  appendBylineNote(content, ctx, candidates);
+  if (scope.lead) {
+    const context = node("div", "forum-context");
+    const lead = list(project.leads).find(item => item.id === scope.lead);
+    context.append(relatedLead(project, scope.lead), node("span", "", lead?.title || "线索未收录"),
+      link("查看全部讨论", route(project, "forum"), "inline-link"));
     content.append(context);
   }
-  const all = list(project.messages);
-  const byId = new Map(all.map((message) => [message.id, message]));
-  const messages = all.filter((message) => !leadId || message.lead === leadId);
-  const taskIds = new Set(list(project.tasks).map((task) => task.id));
-  if (selected && !messages.some((message) => message.id === selected)) {
-    content.append(empty("在当前讨论中找不到消息 " + selected + "。"));
-  }
-  entryList(content, threadOrder(messages), (message) => {
-    const item = node("li", "message record");
-    if (message.id === selected) item.dataset.target = "true";
-    if (message.reply) item.classList.add("reply");
-    const title = node("div", "record-head");
-    const author = node("h3");
-    author.append(taskIds.has(message.author)
-      ? taskLink(project, message.author) : message.author || "作者未记录");
-    if (message.id) author.prepend(messageLink(project, message), " · ");
-    title.append(author, stamp(message.at, "small"));
-    const meta = node("div", "record-meta");
-    if (message.valid === false) meta.append(badge("invalid"));
-    if (message.lead && !leadId) meta.append(relatedLead(project, message.lead));
-    if (message.version != null) labeled(meta, "线索版本", "v" + message.version);
-    if (message.reply) {
-      const parent = byId.get(message.reply);
-      labeled(meta, "回复", parent ? messageLink(project, parent) : message.reply);
+
+  const results = node("div", "topic-results");
+  content.append(results);
+  const corpus = new Map();
+  function filter() {
+    const terms = searchKey(search.value).split(/\s+/).filter(Boolean);
+    const matches = terms.length ? candidates.filter(topic => {
+      if (!corpus.has(topic)) corpus.set(topic, topicSearchText(ctx, topic));
+      return terms.every(term => corpus.get(topic).includes(term));
+    }) : candidates;
+    const head = node("div", "topic-columns");
+    const filters = node("nav", "topic-filters");
+    filters.setAttribute("aria-label", "主题状态");
+    filters.setAttribute("aria-live", "polite");
+    const closed = matches.filter(topic => topic.state === "closed").length;
+    for (const [state, name, n] of [["", "全部", matches.length],
+      ["open", "开启中", matches.length - closed], ["closed", "已关闭", closed]]) {
+      const params = { ...scope };
+      if (state) params.state = state;
+      else delete params.state;
+      const tab = link(name + " ", route(project, "forum", params));
+      tab.append(node("span", "", count(n)));
+      if (state === (scope.state || "")) tab.setAttribute("aria-current", "page");
+      filters.append(tab);
     }
-    item.append(title, meta, node("p", "prose", message.valid === false
-      ? "本条引用的材料已失效，保留记录供复查。" : message.body));
-    appendSources(item, project, message.sources, "讨论引用");
-    return item;
-  }, "尚无讨论记录。");
+    head.append(filters, node("span", "", "参与者"), node("span", "", "回复"), node("span", "", "最近活动"));
+    results.replaceChildren(head);
+    const visible = matches.filter(topic => !scope.state || topic.state === scope.state);
+    // A pinned commission remains reachable even when no discussions match.
+    const extra = opening && !visible.includes(opening);
+    const missing = terms.length ? "没有符合搜索条件的主题。" : "此处暂无讨论主题。";
+    entryList(results, extra ? [opening, ...visible] : visible,
+      topic => topicRow(ctx, topic, extra && topic === opening), missing, "entries topic-list");
+    if (extra && !visible.length) results.append(empty(missing));
+  }
+  search.addEventListener("input", () => {
+    if (search.value) scope.q = search.value;
+    else delete scope.q;
+    history.replaceState(null, "", route(project, "forum", scope));
+    filter();
+  });
+  search.addEventListener("compositionstart", () => { search.dataset.composing = "true"; });
+  search.addEventListener("compositionend", () => {
+    delete search.dataset.composing;
+    if (renderPending) renderPage();
+  });
+  filter();
   return content;
+}
+
+function postBody(post) {
+  const body = node("div", "post-body");
+  if (post.valid === false) {
+    body.append(node("p", "prose", "本条引用的材料已失效，保留记录供复查。"));
+    return body;
+  }
+  // Keep prose as text for the board's math renderer. Code never becomes markup or math.
+  function prose(text) {
+    let paragraph;
+    const parts = text.trim().split(/(\x60[^\x60\n]+\x60|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\n(?:[ \t]*\n)+)/);
+    for (const part of parts) {
+      if (!part) continue;
+      if (/^\n[ \t]*\n/.test(part)) {
+        paragraph = null;
+        continue;
+      }
+      if (!paragraph) {
+        paragraph = node("p", "prose");
+        body.append(paragraph);
+        const section = isOpening(post) && /^(已有想法（可质疑）|希望收到的成果|调查上限|后续验证条件)\n/.exec(part);
+        if (section) {
+          paragraph.append(node("strong", "commission-label", section[1]));
+          const value = part.slice(section[0].length);
+          paragraph.append(value.startsWith("{") ? node("code", "", value) : value);
+          continue;
+        }
+      }
+      const reference = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
+      if (reference) paragraph.append(external(reference[1], reference[2]));
+      else if (/^\x60[^\x60\n]+\x60$/.test(part)) paragraph.append(node("code", "", part.slice(1, -1)));
+      else if (/^\*\*[^*\n]+\*\*$/.test(part)) paragraph.append(node("strong", "", part.slice(2, -2)));
+      else paragraph.append(part);
+    }
+  }
+  const text = (post.body || "").replace(/\r\n?/g, "\n");
+  const fences = /^(\x60{3,}|~{3,})[ \t]*([^\n]*)\n([\s\S]*?)^\1[ \t]*$/gm;
+  let start = 0;
+  for (const block of text.matchAll(fences)) {
+    prose(text.slice(start, block.index));
+    const pre = node("pre");
+    pre.tabIndex = 0;
+    pre.setAttribute("aria-label", block[2].trim() || "代码片段");
+    pre.append(node("code", "", block[3].replace(/\n$/, "")));
+    body.append(pre);
+    start = block.index + block[0].length;
+  }
+  prose(text.slice(start));
+  return body;
+}
+
+function screeningRecord(ctx, post, screening) {
+  const record = node("aside", "post-screening");
+  const meta = node("div", "record-meta");
+  meta.append(node("strong", "screening-label", screeningLabels[screening.decision]));
+  if (screening.lead) {
+    meta.append(relatedLead(ctx.project, screening.lead));
+    if (screening.version != null) meta.append(node("span", "identifier", "v" + screening.version));
+  }
+  if (screening.decision === "merge") {
+    for (const id of new Set([screening.target, screening.root])) {
+      const target = ctx.byId.get(id);
+      if (!target || target.root.valid === false || id === post.id) continue;
+      const label = (id === screening.target ? "并入 " : "最终归入 ") + id;
+      const anchor = link(label, route(ctx.project, "forum", { ...ctx.scope, thread: id }), "inline-link");
+      anchor.title = target.title;
+      meta.append(anchor);
+    }
+  }
+  if (screening.at) meta.append(stamp(screening.at));
+  record.append(meta, postBody({ body: screening.reason || "未记录初筛理由。" }));
+  return record;
+}
+
+function forumPost(ctx, post, floor, parents) {
+  const { project, scope, selected } = ctx;
+  const item = node(floor ? "li" : "article", floor ? "message reply" : "message main-post");
+  if (selected && post.id === selected) item.dataset.target = "true";
+  const header = node("header", "post-heading");
+  if (post.author || post.alias) {
+    const mark = authorMark(ctx, post);
+    mark.setAttribute("aria-hidden", "true");
+    header.append(mark);
+  }
+  header.append(forumAuthor(ctx, post));
+  if (post.valid === false) header.append(badge("invalid"));
+  else if (floor && post.kind) header.append(forumTag(post.kind));
+  appendPostLabels(header, post);
+  const when = node("span", "post-stamp");
+  const number = floor ? "第 " + floor + " 楼" : "主帖";
+  when.append(stamp(post.at), post.id ? messageLink(project, post, scope, number + " · " + post.id) : number);
+  header.append(when);
+  item.append(header);
+  const specialty = post.specialty || ctx.tasks.get(post.author)?.specialty;
+  if (post.valid !== false && specialty?.trim()) item.append(specialtyLine(specialty));
+
+  if (post.reply) {
+    const meta = node("div", "record-meta reply-to");
+    const parent = parents.get(post.reply);
+    const label = parent?.floor ? "第 " + parent.floor + " 楼" : "主帖";
+    labeled(meta, "回复", parent
+      ? messageLink(project, parent.post, scope, label + " · " + post.reply)
+      : post.reply + "（原消息未收录）");
+    item.append(meta);
+  }
+  item.append(postBody(post));
+  const refs = node("footer", "post-refs");
+  if (post.lead) {
+    const lead = node("span");
+    lead.append(relatedLead(project, post.lead));
+    if (post.version != null) lead.append(" · v" + post.version);
+    refs.append(lead);
+  }
+  appendSources(refs, project, post.sources, "引用资料");
+  if (refs.childElementCount) item.append(refs);
+  const screening = screeningOf(post);
+  if (screening) item.append(screeningRecord(ctx, post, screening));
+  return item;
+}
+
+function topicChange(ctx, change, valid) {
+  const row = node("li", "topic-change");
+  const action = change.state === "closed" ? "关闭主题" : "重新开启主题";
+  row.append(forumAuthor(ctx, change), node("strong", "", action), stamp(change.at));
+  if (valid && change.reason) row.append(node("p", "prose", change.reason));
+  return row;
+}
+
+function topicDetail(ctx, topic) {
+  const article = node("article", "forum-topic");
+  const back = link("返回主题列表", route(ctx.project, "forum", ctx.scope), "forum-back");
+  article.append(back);
+  if (!topic) {
+    article.append(empty("在当前讨论中找不到该主题或消息。"));
+    return article;
+  }
+  const head = node("header", "topic-heading");
+  const meta = topicMeta(ctx, topic);
+  meta.append(node("span", "", count(topic.replies.length) + " 条回复"));
+  head.append(node("h2", "", topic.title), meta);
+  appendBylineNote(head, ctx, [topic]);
+  const parents = new Map();
+  topic.posts.forEach((post, floor) => {
+    if (post.id) parents.set(post.id, { post, floor });
+  });
+  article.append(head, forumPost(ctx, topic.root, 0, parents));
+
+  if (topic.root.id && topic.root.valid !== false) {
+    const related = [...ctx.byId.values()].filter(t =>
+      t !== topic && t.root.valid !== false && t.root.related === topic.root.id);
+    if (related.length) {
+      const nav = node("nav", "related-topics");
+      nav.setAttribute("aria-label", "相关主题");
+      nav.append(node("h3", "", "相关主题"));
+      const more = node("div", "more-topics");
+      for (const [index, t] of related.entries()) {
+        const address = route(ctx.project, "forum", { ...ctx.scope, thread: t.key });
+        const subject = link(t.title, address, "inline-link");
+        subject.prepend(node("span", "identifier", t.key), " ");
+        (index < 3 ? nav : more).append(subject);
+      }
+      if (more.childElementCount) nav.append(recordSection("related:" + topic.key,
+        "查看其余 " + count(more.childElementCount) + " 个主题", more));
+      article.append(nav);
+    }
+  }
+
+  const comments = node("section", "topic-comments");
+  comments.append(node("h3", "", "评论"));
+  const entries = node("ol", "entries");
+  const history = [...topic.replies, ...topic.changes].sort((a, b) => forumTime(a) - forumTime(b));
+  const changes = new Set(topic.changes);
+  let floor = 0;
+  for (const item of history) {
+    entries.append(changes.has(item) ? topicChange(ctx, item, topic.root.valid !== false)
+      : forumPost(ctx, item, ++floor, parents));
+  }
+  comments.append(entries);
+  if (!topic.replies.length) comments.append(empty("暂无评论。"));
+  article.append(comments);
+  return article;
+}
+
+function forum(project, hash) {
+  const scope = {};
+  if (hash.get("lead")) scope.lead = hash.get("lead");
+  if (["open", "closed"].includes(hash.get("state"))) scope.state = hash.get("state");
+  if (hash.get("q")) scope.q = hash.get("q");
+  const selected = hash.get("message");
+  const thread = hash.get("thread");
+  // Filters scope the index, never the targets of links between public topics.
+  const topics = forumTopics(project);
+  const ctx = { project, scope, selected, tasks: new Map(list(project.tasks).map(task => [task.id, task])),
+    byId: new Map(topics.filter(t => t.root.id).map(t => [t.key, t])) };
+  if (selected || thread) {
+    const topic = topics.find(t => selected ? t.posts.some(post => post.id === selected) : t.key === thread);
+    return topicDetail(ctx, topic);
+  }
+  return topicIndex(ctx, topics);
 }
 
 function sourceLink(project, source) {
@@ -909,6 +1407,78 @@ function selectionView(lead) {
   return section;
 }
 
+function leadTasks(project, lead) {
+  // Several independent readings can share a source. Only origin identifies the upstream tasks.
+  const origin = new Set(list(lead.origin));
+  const ids = new Set(origin);
+  const tasks = new Map();
+  for (const task of list(project.tasks)) {
+    tasks.set(task.id, task);
+    if (task.lead === lead.id) ids.add(task.id);
+  }
+  const metadata = taskMetadata(project);
+  return [...ids].map(id => ({ id, origin: origin.has(id), task: tasks.get(id), logged: metadata.get(id) }));
+}
+
+function appendLeadTasks(panel, project, lead) {
+  const origins = node("div", "record-meta budget-meta origin-tasks", "来源任务");
+  const related = node("div", "record-meta budget-meta", "相关任务");
+  const records = node("ul", "entries");
+  let hasObservations = false;
+  for (const { id, origin, task, logged } of leadTasks(project, lead)) {
+    const links = origin ? origins : related;
+    links.append(task ? taskLink(project, id) : node("span", "identifier", id + "（任务未收录）"));
+    if (!task) continue;
+    const record = taskRecord(project, task, logged);
+    if (origin) {
+      appendSources(record, project, task.sources, "任务资料");
+      if (list(task.observations).length) hasObservations = true;
+    }
+    records.append(record);
+  }
+  if (origins.childElementCount) panel.append(origins);
+  if (hasObservations) panel.append(observationNote());
+  if (related.childElementCount) panel.append(related);
+  if (records.childElementCount) {
+    panel.append(recordSection("dispatch:" + lead.id, "查看派工详情 · " + records.childElementCount, records));
+  }
+}
+
+function resourcePanel(lead) {
+  const retired = ["invalid", "retired", "reject", "hold", "merged"].includes(lead.status) || mergedTarget(lead);
+  const panel = pane(retired ? "检验资源与处置记录" : "检验资源", "validation-options");
+  if (lead.test) panel.append(node("p", "prose", lead.test));
+  if (Object.hasOwn(lead, "options")) {
+    panel.append(node("h3", "", "验证方案（估算）"));
+    const rows = node("ol", "entries");
+    for (const option of list(lead.options)) {
+      const row = node("li", "record validation-option");
+      row.append(node("h4", "", option.name || "方案 " + (rows.childElementCount + 1)));
+      const needs = node("div", "record-meta");
+      labeled(needs, "GPU 卡数", option.gpus ?? "未知");
+      labeled(needs, "卡时", option.gpu_hours ?? "未知");
+      labeled(needs, "墙钟时间", option.hours == null ? "未知" : option.hours + " 小时");
+      labeled(needs, "所需资产", Array.isArray(option.assets) ? option.assets.join("、") || "无" : "未知");
+      labeled(needs, "充分性", option.sufficient === true ? "足以检验完整主张"
+        : option.sufficient === false ? "不足以检验完整主张" : "未知");
+      row.append(needs);
+      rows.append(row);
+    }
+    panel.append(rows.childElementCount ? rows
+      : empty(lead.options == null ? "尚未调查验证方案。" : "未列出验证方案。"));
+  }
+  if (lead.rationale || list(lead.options).length) {
+    panel.append(node("h3", "", "估算依据"), node("p", "prose", lead.rationale || "未记录"));
+  }
+  const notes = Array.isArray(lead.resource_notes) ? lead.resource_notes.join("\n") : lead.resources;
+  if (notes) {
+    if (list(lead.options).length && lead.resource_notes) panel.append(node("h3", "", "资源核对与处置"));
+    panel.append(node("p", "prose", notes));
+  }
+  if (panel.childElementCount === 1) panel.append(empty("尚未记录检验资源。"));
+  return panel;
+}
+
 function leadView(project, leadId) {
   if (!leadId) {
     const content = pane("线索索引");
@@ -940,19 +1510,7 @@ function leadView(project, leadId) {
   entryList(evidence, list(lead.evidence), (item) => evidenceRow(project, item), "尚无证据记录。");
 
   appendSources(evidence, project, lead.sources, "关联资料");
-  const tasks = list(project.tasks).filter((task) => task.lead === lead.id);
-  if (tasks.length) {
-    const links = node("div", "record-meta budget-meta");
-    links.append(node("span", "", "相关任务"));
-    for (const task of tasks) links.append(taskLink(project, task.id));
-    evidence.append(links);
-  }
-
-  const retired = ["invalid", "retired", "reject", "hold", "merged"].includes(lead.status) || mergedTarget(lead);
-  const resources = pane(retired ? "检验资源与处置记录" : "检验资源");
-  resources.append(lead.resources
-    ? node("p", "prose", lead.resources)
-    : empty("尚未记录检验资源。"));
+  appendLeadTasks(evidence, project, lead);
 
   const action = pane("在 Codex 中追问", "codex-action");
   action.append(node("p", "prose",
@@ -960,7 +1518,7 @@ function leadView(project, leadId) {
     + "」，列出当前证据、待检验问题和资源缺口。"));
   content.append(header, claim, decisionPanel(project, lead));
   if (lead.selection) content.append(selectionView(lead));
-  content.append(evidence, ...reviewPanel(project, lead), resources);
+  content.append(evidence, ...reviewPanel(project, lead), resourcePanel(lead));
   if (lead.card) content.append(cardView(lead.card));
   content.append(action);
   return content;
@@ -981,12 +1539,12 @@ function viewData(project, view, hash) {
         project.validation, project.allocations, timelineLinks];
     case "leads":
       return leadId ? [lead, lead && leadLog(project, lead), sources,
-        list(project.tasks).map(({ id, lead: linked }) => [id, linked])] : leadRows;
+        list(project.tasks).map(({ id }) => id), lead && leadTasks(project, lead)] : leadRows;
     case "team":
       return [project.tasks, list(project.leads).map(({ id }) => id), sources, taskEvents(project)];
     case "forum":
       return [project.messages, lead?.title, list(project.leads).map(({ id }) => id),
-        list(project.tasks).map(({ id }) => id), sources];
+        list(project.tasks).map(({ id, role, alias, specialty }) => [id, role, alias, specialty]), sources];
     case "evidence":
       return [project.sources, list(project.leads).map(({ id, evidence }) => [id, evidence])];
     case "timeline":
@@ -1011,6 +1569,9 @@ function restoreFocus(previous, container) {
   if (previous.matches("[data-target]")) {
     replacement = container.querySelector("[data-target]");
     if (replacement) replacement.tabIndex = -1;
+  } else if (previous.matches(".forum-search")) {
+    replacement = container.querySelector(".forum-search");
+    replacement?.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
   } else if (previous.nodeName === "SUMMARY") {
     const key = previous.parentElement?.dataset.disclosure;
     const disclosure = [...container.querySelectorAll("details")].find((item) => item.dataset.disclosure === key);
@@ -1024,7 +1585,7 @@ function restoreFocus(previous, container) {
 
 function updateIndex(projects, project, moveFocus) {
   const key = JSON.stringify([project?.id, Boolean(snapshot),
-    projects.map(({ id, question, status }) => [id, question, status])]);
+    projects.map(({ id, displayTitle, status }) => [id, displayTitle, status])]);
   if (key === indexKey) return;
   if (!moveFocus && hasSelection(projectNav)) {
     renderPending = true;
@@ -1076,31 +1637,34 @@ function renderPage(moveFocus = false) {
   const projects = list(snapshot?.projects);
   const project = id === null ? projects[0] : projects.find((entry) => entry.id === id);
   const key = JSON.stringify(project
-    ? [location.hash, project.id, project.question, project.status, viewData(project, view, hash)]
+    ? [location.hash, project.id, project.displayTitle, project.status, viewData(project, view, hash)]
     : [location.hash, Boolean(snapshot), connection === "loading"]);
-  const nextBudget = project && view === "overview" ? JSON.stringify([project.budget, project.usage]) : null;
+  const calls = project && view === "overview" ? modelCalls(project) : null;
+  const nextBudget = calls ? JSON.stringify([project.budget, project.usage, calls]) : null;
   updateIndex(projects, project, moveFocus);
   if (key !== pageKey || nextBudget !== budgetKey) {
-    if (!moveFocus && hasSelection(main)) {
+    if (!moveFocus && (hasSelection(main) || main.querySelector(".forum-search[data-composing]"))) {
       renderPending = true;
       return;
     }
     if (key === pageKey) {
       const budget = main.querySelector(".budget");
-      if (budget) budget.replaceWith(budgetPanel(project));
+      if (budget) budget.replaceWith(budgetPanel(project, calls));
     } else if (project) {
-      const title = project.question || "研究问题未记录";
-      const header = heading(title, project.id, view === "overview" ? "page-heading" : "page-heading compact", project.status);
+      const title = project.displayTitle;
+      const header = heading(title, project.directed_test ? project.id + " · 定向工程测试" : project.id,
+        view === "overview" ? "page-heading" : "page-heading compact", project.status);
+      if (view === "forum") header.classList.replace("compact", "forum-project");
       const panel = {
-        overview: () => overview(project),
+        overview: () => overview(project, calls),
         leads: () => leadView(project, hash.get("lead")),
         team: () => team(project, hash.get("task")),
-        forum: () => forum(project, hash.get("lead"), hash.get("message")),
+        forum: () => forum(project, hash),
         evidence: () => evidenceView(project, hash.get("source")),
         timeline: () => timeline(project),
       }[view]();
       replacePage([header, sectionNav(project, view), panel], project.id);
-      document.title = title + " · HunchHive";
+      document.title = (panel.querySelector(".topic-heading h2")?.textContent || title) + " · HunchHive";
     } else {
       let title = "研究工作台";
       let detail = "正在读取项目记录。";
@@ -1131,10 +1695,52 @@ function renderPage(moveFocus = false) {
   }
 }
 
+function publicRecord(row) {
+  if (!row || row.private || row.recipient || row.to || row.dm || row.mail) return false;
+  if (row.visibility && row.visibility !== "public") return false;
+  return ![row.type, row.kind, row.channel].some(value => /^(?:dm|mail|private|direct|私信)(?:$|[-_])/i.test(value));
+}
+
+function filterPublicDiscussion(project) {
+  const hidden = new Set();
+  const messages = list(project.messages).filter(m => {
+    if (publicRecord(m)) return true;
+    if (m?.id || m?.mail) hidden.add(m.id || m.mail);
+    return false;
+  });
+  // Mixed snapshots may include out-of-order replies without a thread ID. Never
+  // promote a descendant of a private message to an orphan public discussion.
+  if (hidden.size) {
+    const children = new Map();
+    for (const { id, reply, thread } of messages) {
+      for (const parent of [reply, thread]) {
+        if (!id || !parent || parent === id) continue;
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(id);
+      }
+    }
+    for (const id of hidden) {
+      for (const child of children.get(id) || []) hidden.add(child);
+    }
+  }
+  project.messages = hidden.size ? messages.filter(m =>
+    !hidden.has(m.id) && !hidden.has(m.reply) && !hidden.has(m.thread)) : messages;
+  project.events = list(project.events).filter(event => publicRecord(event)
+    && (!hidden.size || !hidden.has((event.detail || "").split(/[\s·]/, 1)[0])));
+}
+
 function readSnapshot(payload) {
   const data = JSON.parse(payload);
   if (!data || !Array.isArray(data.projects) || typeof data.updated_at !== "string") {
     throw new Error("Invalid snapshot");
+  }
+  for (const project of data.projects) {
+    filterPublicDiscussion(project);
+    const opening = project.messages.find(isOpening);
+    // The project question may contain the entire commission. Keep that text in the post.
+    project.displayTitle = opening
+      ? (opening.valid === false ? "已失效的委托" : opening.title?.trim() || "研究委托")
+      : project.question || "研究问题未记录";
   }
   return data;
 }

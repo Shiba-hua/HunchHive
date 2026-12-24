@@ -8,6 +8,14 @@ from . import evidence
 def binding(project, task):
     keys = ("id", "role", "model", "lead", "version", "started_at", "sources", "job",
             "prompt", "code_version", "screened")
+    if "backend" in task:
+        keys += ("backend", "nonce", "fork_context", "tool_policy", "timeout")
+        if "calls" in task:
+            keys += ("calls", "follow_digest")
+        if "driver_digest" in task:
+            keys += ("driver_digest",)
+        if "live" in task:
+            keys += ("live",)
     return digest([project, {key:task.get(key) for key in keys}])
 
 
@@ -60,6 +68,12 @@ def _check_completed(store, p, t, *, historical=False):
             f"{tid} 模型或上下文标识不符")
     require("answer" in t and digest(receipt.get("result")) == digest(t["answer"]),
             f"{tid} 账本意见和原始回执不符")
+    if t["role"] == "researcher":
+        require(t.get("alias") == t.get("member_name",t["id"]) + "@" + t["model"] and
+                t.get("specialty")==t["answer"].get("specialty"), "成员署名或模型标识不符")
+    if t.get("backend") == "desktop" or receipt.get("backend") == "desktop":
+        from .desktop import confirm
+        confirm(store, p, t, receipt)
     return receipt
 
 
@@ -77,7 +91,10 @@ def dependencies(store, p, *, tasks=(), messages=()):
             read.add(mid)
             msg = by_msg.get(mid)
             require(msg and msg.get("valid"), f"{mid} 无效的讨论记录")
-            if msg["author"] in p["tasks"]:
+            if msg.get("live"):
+                from .community import validate_live
+                validate_live(store,p,msg)
+            elif msg["author"] in p["tasks"]:
                 work.append(msg["author"])
             if msg.get("reply"):
                 posts.append(msg["reply"])
@@ -90,6 +107,9 @@ def dependencies(store, p, *, tasks=(), messages=()):
         seen[tid] = _check_completed(store,p,t)
         job = t.get("job", {})
         posts.extend(job.get("messages", []))
+        posts.extend(t.get("read_posts", []))
+        if "follow_up" in job:
+            posts.append(job["follow_up"])
         work.extend(job.get("parents", []))
         work.extend(t.get("screened", []))
     return seen
@@ -102,7 +122,10 @@ def job_inputs(store, project, job):
         work.extend(lead.get("origin", []))
         if job.get("blind_check"):
             work.extend(g["task"] for g in lead["grades"])
-    return dependencies(store, project, tasks=work, messages=job.get("messages", []))
+    messages = list(job.get("messages", []))
+    if "follow_up" in job:
+        messages.append(job["follow_up"])
+    return dependencies(store, project, tasks=work, messages=messages)
 
 
 def _check_history(store, p, lead):

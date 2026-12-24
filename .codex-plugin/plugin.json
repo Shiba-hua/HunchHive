@@ -1,6 +1,6 @@
 {
   "name": "hunchhive",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Investigate AI research questions and organize evidence for conjectures in a local workspace.",
   "skills": "./skills/",
   "interface": {

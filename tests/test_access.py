@@ -354,7 +354,7 @@ class AccessTests(unittest.TestCase):
         reply = self.receipt({**DISCUSSION, "command": "fixture-action"})
         self.runtime.side_effect = None
         self.runtime.return_value = reply
-        result = execute(cli.parse_args([*args, "--execute"]))
+        result = execute(cli.parse_args([*args, "--backend", "cli", "--execute"]))
         self.runtime.assert_called_once()
         self.assertEqual((result["status"], result["answer"]), ("failed", None))
         self.assertIn("不支持的字段", result["summary"])

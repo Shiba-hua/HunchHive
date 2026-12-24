@@ -1,13 +1,14 @@
 """Read projections. Neither the HTTP board nor an offline snapshot can mutate a project."""
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from datetime import datetime, timezone
 import statistics
 import tempfile
 
 from .catalog import render_catalog
-from . import evidence, revisions, rights, selection
+from . import evidence, forum, receipts, revisions, rights, selection, screening
 from .engine import PRESENTABLE, _ids, _use, active, blockers, field, projects, usage
 from .precision import browser_copy
 from .store import dumps, now, require
@@ -48,40 +49,79 @@ def _article(lead):
     return None
 
 
+def _board_option(option):
+    item = {k: option[k] for k in ("name", "gpus", "gpu_hours", "hours", "assets", "sufficient") if k in option}
+    # Keep the recorded decimal spelling when a browser number would lose digits.
+    for key in ("gpus", "gpu_hours", "hours"):
+        value = item.get(key)
+        if value is not None and (value > 2**53 - 1 or
+                                  isinstance(value, Decimal) and Decimal(str(float(value))) != value):
+            item[key] = str(value)
+    return item
+
+
 def _lead(lead, *, project=None):
-    item = {k: lead[k] for k in ("id", "title", "claim", "status", "version", "evidence")}
-    notes = [lead["test"], lead["rationale"], *lead["resources"]["reasons"]]
-    notes.extend(filter(None, (lead.get("reason"),)))
+    fields = ("id", "title", "claim", "status", "version", "evidence", "origin", "sources", "test", "rationale")
+    item = {k: lead[k] for k in fields if k in lead}
+    if "options" in lead:
+        options = lead["options"]
+        item["options"] = None if options is None else [_board_option(option) for option in options]
+    resource_notes = list(lead["resources"]["reasons"])
+    if lead.get("reason"):
+        resource_notes.append(lead["reason"])
+    notes = [lead.get("test"), lead.get("rationale"), *resource_notes]
     if lead.get("merged_into"):
         notes.insert(0, "已合并至 " + lead["merged_into"])
     item.update(merged_into=lead.get("merged_into"), card=_article(lead), reviews=[_review(r) for r in lead["reviews"]],
                 decisions=lead["decisions"], grades=lead["grades"], selection=selection.snapshot(lead, project=project),
                 history=[{k: h[k] for k in ("version", "status", "title", "reason")} for h in lead["history"]],
-                resources="\n".join(filter(None, notes)))
+                resource_notes=resource_notes, resources="\n".join(filter(None, notes)))
     for opinion in lead["external"]:
         item["reviews"].append({"role": opinion["provider"],
                                 "summary": opinion.get("text") or opinion["status"]})
     return item
 
 
-def snapshot(store):
+def _board_task(t):
+    # The same fields go into the live response and the embedded offline JSON.
+    # Do not copy the job, dispatch credentials, prompt or receipt into either.
+    item = {k: t[k] for k in ("id", "role", "status", "lead", "summary", "updated_at", "valid", "version", "sources")}
+    item["sources"] = forum.inputs(t)
+    backend = "external" if t["role"] == "external" else t.get("backend", "cli")
+    if t.get("alias") and t["valid"]:
+        item.update(alias=t["alias"],specialty=t.get("specialty"))
+    actual = t.get("actual_model") or None
+    observations = t.get("answer", {}).get("observations", []) if t["valid"] else []
+    item.update(backend=backend, calls=t.get("calls", 1), model=actual or (t["model"] + "（请求）"),
+                requested_model=t["model"], actual_model=actual,
+                identity=t.get("identity", "unverified") if actual else "unverified",
+                observations=[{k: row[k] for k in ("text", "locator", "interest") if k in row}
+                              for row in observations])
+    job = t.get("job") or {}
+    if backend != "external":
+        item["requested_effort"] = job.get("effort")
+    if backend == "desktop":
+        item.update(native_phase=t.get("native_phase"), agent_id=t.get("agent_id"),
+                    tool_policy=t.get("tool_policy"), has_follow_up="follow_up" in job)
+    return item
+
+
+def snapshot(store, *, project_id=None):
     with store.transaction(False) as db:
-        states = projects(db)
+        states = projects(db) if project_id is None else [store.read(db,project_id)]
     out = []
+    allocation_fields = ("id", "status", "registered", "closed_at", "purpose", "sources",
+                         "gpus", "minutes", "reserved_hours", "actual", "overrun")
     for p in states:
-        tasks = [{k: t[k] for k in ("id", "role", "status", "lead", "summary", "updated_at", "valid", "version", "sources")}
-                 | {"model": t.get("actual_model") or (t["model"] + "（请求）"),
-                    "requested_model": t["model"], "actual_model": t.get("actual_model"),
-                    "identity": t.get("identity", "unverified"),
-                    "observations": t.get("answer", {}).get("observations", []) if t["valid"] else []}
-                 for t in p["tasks"].values()]
+        tasks = [_board_task(t) for t in p["tasks"].values()]
+        allocations = [{k: a[k] for k in allocation_fields if k in a} for a in p.get("allocations", [])]
         sources = [{k: s[k] for k in ("id", "name", "uri", "status", "version", "raw")}
                    for s in p["sources"].values()]
-        msgs = [dict(m, body=m["body"] if m["valid"] else "本条引用的材料已失效，保留记录供复查。")
-                for m in p["messages"]]
+        msgs = forum.messages(p)
         out.append({"id": p["id"], "question": p["question"], "status": p["status"],
                     "budget": p["budget"], "validation": p["validation"], "usage": usage(p), "tasks": tasks, "messages": msgs,
-                    "sources": sources, "events": p["events"], "allocations": p.get("allocations", []),
+                    "sources": sources, "events": p["events"], "allocations": allocations,
+                    "directed_test": bool(p.get("community",{}).get("directed_test")),
                     "leads": [_lead(v, project=p) for v in sorted(p["leads"].values(), key=_sort)]})
     return {"updated_at": max((p["updated_at"] for p in states), default=now()),
             "projects": browser_copy(out)}
@@ -127,6 +167,9 @@ def publishable(store, p):
     for l in p["leads"].values():
         if l["status"] not in PRESENTABLE or l.get("merged_into"):
             continue
+        if "community" in p:
+            screening.check_candidate(p,l)
+            receipts.dependencies(store,p,messages=list(l.get("submissions",{})))
         require(not (blockers(l) or revisions.duplicate_issues(p, l)), "线索需要重新核查")
         require(not any(t["lead"] == l["id"] for t in active(p)), "仍有未结束的复核")
         evidence.require_sources(l["card"], l["sources"], p["sources"])
@@ -153,9 +196,7 @@ def export(store, pid, path, mode, *, history=(), originals=None):
     path.mkdir(mode=0o700, parents=True, exist_ok=False)
     if mode == "workbench":
         from .workbench import export_board
-        view = snapshot(store)
-        view["projects"] = [p for p in view["projects"] if p["id"] == pid]
-        require(view["projects"], "未登记的项目")
+        view = snapshot(store, project_id=pid)
         return export_board(view, path)
     p = store.get(pid)
     require(mode == "notes", "未知导出格式")
@@ -182,8 +223,10 @@ def _export_catalog(store, pid, path, history, originals):
     cards = publishable(store, initial)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".hh-reading-") as working:
         stage = Path(working) / "edition"
+        versions = {card["id"]:initial["leads"][card["id"]]["version"] for card in cards}
         render_catalog(cards + list(history), stage, title="HunchHive",
-                       timestamp=initial["updated_at"], originals=originals)
+                       timestamp=now(), originals=originals,
+                       origin=dict(project=pid, versions=versions, updated_at=initial["updated_at"]))
         with store.transaction() as db:
             current = store.read(db, pid)
             require(current == initial, "导出期间研究记录发生变化，须在最新版本重新导出")
@@ -195,6 +238,9 @@ def _export_catalog(store, pid, path, history, originals):
                         "条目引用已撤回材料")
             for lead in current["leads"].values():
                 if lead["status"] in PRESENTABLE and not lead.get("merged_into"):
+                    if "community" in current:
+                        screening.check_candidate(current,lead)
+                        receipts.dependencies(store,current,messages=list(lead.get("submissions",{})))
                     evidence.require_sources(lead["card"], lead["sources"], current["sources"])
                     index.verify_inputs(pid, _ids(lead), send=True, store=store)
                     rights.validate_opinions(store, index, current, lead)

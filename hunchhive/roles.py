@@ -1,6 +1,6 @@
 """Domain-independent work packets. The coordinator never grants tools through data."""
 from __future__ import annotations
-from . import evidence
+from . import evidence, forum
 from .store import dumps, schema, require, string
 
 RUBRIC = (
@@ -20,6 +20,17 @@ OBS = (
     "interest 为 1 至 5 的整数。"
 )
 RULES = {
+    "researcher": (
+        "你和其他成员收到同一个研究委托。没有预先分配的岗位。根据材料、"
+        "自己的能力和共享论坛里仍未解决的问题决定做什么。可以改变方向，与同伴合作或提出异议。"
+        "优先寻找值得解释且可核查的现象，排除假象，核对已有工作。允许提出科学猜想和技术发明。"
+        "已有设想是可以质疑的线索。论坛是共同讨论区，帖子不等于已核实的证据。"
+        "你可以自行开题、评论、回复其他评论，也可以不发帖。标题要说清讨论的具体问题，"
+        "正文写明观察依据、尚不确定之处和希望同伴讨论的内容。不得编造回复、来源或实验。"
+        "署名由宿主昵称和 requested_model 自动生成，重名时自动编号，无需提供昵称。"
+        "若为 inherit，表示继承宿主，不知道实际型号时不得猜测。"
+        "不能据请求名断言真实执行型号。specialty 可选，用自己的话简述当前研究兴趣。"
+    ),
     "observer": "直接阅读本次匿名材料，独立观察。" + OBS,
     "revisit": "重新阅读已有的分析及其依据，留意原分析可能遗漏的现象。" + OBS,
     "compare": "阅读已在独立材料上核验过的工具产物。注意测量本身造成的假象。" + OBS,
@@ -41,7 +52,7 @@ RULES = {
 }
 OBSERVERS = {"observer", "revisit", "compare"}
 BLIND = {"observer", "re-measurer", "mock-grader"}
-DISCUSSION = {"coordinator", "captain", "tool-builder"}
+DISCUSSION = {"researcher", "coordinator", "captain", "tool-builder"}
 REVIEW = set(RULES) - OBSERVERS - DISCUSSION
 _EXTRA = {
     "librarian": ',"novelty":"known|member|variant|new|unknown","citations":[{"source":"来源编号","locator":"位置"}]',
@@ -55,7 +66,15 @@ _VERDICTS = {"support", "challenge", "uncertain"}
 def prompt(role, material):
     require(role in RULES, "未知角色")
     fmt = ""
-    if role in DISCUSSION:
+    if role == "researcher":
+        fmt = ('格式 {"summary":"本次判断与依据","next":"下一步或停止理由",'
+               '"posts":[]}。可另填 specialty。posts 是本次自愿在组内发表的内容。'
+               '主帖用 {"title":"题目","category":"研究分类","body":"正文"}，'
+               '评论用 {"reply":"实际看到的 M 编号","kind":"评论性质","body":"评论内容"}。'
+               '发言由系统在本次答复通过校验后转交全组，不要重复已有发言。'
+               '只回复仍开放的主题。category 和 kind 可省略。每条消息只写有权在组内分享的内容。'
+               '如需评估一项想法，采用以下共同尺度。' + RUBRIC)
+    elif role in DISCUSSION:
         fmt = '格式 {"summary":"意见","next":"可执行的下一步或停止原因"}。'
     elif role not in OBSERVERS:
         fmt = ('格式 {"summary":"依据和理由","verdict":"support|challenge|uncertain"'
@@ -88,7 +107,11 @@ def validate(role, answer, sources=()):
     fields = ("observations" if role in OBSERVERS else "next" if role in DISCUSSION else
               "verdict scientific technical probability" if role == "mock-grader" else
               "verdict novelty citations" if role == "librarian" else "verdict")
-    schema(answer, "summary " + fields, {"re-measurer": "measurements", "auditor": "checks resolutions"}.get(role, ""))
+    if role == "researcher":
+        schema(answer, "summary next posts", "specialty")
+        forum.validate_author(answer)
+    else:
+        schema(answer, "summary " + fields, {"re-measurer": "measurements", "auditor": "checks resolutions"}.get(role, ""))
     if "measurements" in answer:
         evidence.validate_reading(answer["measurements"])
     if "resolutions" in answer:

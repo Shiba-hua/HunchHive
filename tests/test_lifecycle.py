@@ -147,6 +147,7 @@ class LifecycleTests(unittest.TestCase):
                 self.send(role, observed, sources=[source])
 
         discussion = {"summary": "Check the proposed rule.", "next": "Count waits above four."}
+        self.send("researcher", dict(discussion,posts=[]), sources=[self.raw])
         coordinator = self.send("coordinator", discussion, parents=[observation["id"]])
         initial = self.spec(claim="The queue rule could explain higher waits across queue groups.",
                             origin=[observation["id"]])
@@ -230,7 +231,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.hive.get(self.pid)["leads"][lead]["status"], "open")
         self.refuse_dispatch({"role": "mock-grader", **v2}, reason="三份盲评")
         required_roles = {
-            "observer", "revisit", "compare", "coordinator", "captain", "tool-builder", "librarian",
+            "researcher", "observer", "revisit", "compare", "coordinator", "captain", "tool-builder", "librarian",
             "peer-reviewer", "red-team", "grave-digger", "auditor", "mock-grader", "re-measurer", "safety-reader",
         }
         self.assertTrue(required_roles <= self.invoked_roles)

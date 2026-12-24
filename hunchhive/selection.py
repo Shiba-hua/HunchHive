@@ -19,13 +19,50 @@ def _grades(lead):
             if g.get("version", versions.get(g["task"], version)) == version]
 
 
+def independence(project, review):
+    """Report the observable boundary of a review, never infer a person's identity."""
+    unknown = dict(status="unverified", reason="无法核实信息隔离，不能认定为独立意见")
+    tasks = (project or {}).get("tasks", {})
+    tid = review["task"]
+    task = tasks.get(tid)
+    if not task:
+        return unknown
+    job = task.get("job", {})
+    contexts = {key for key in (task.get("agent_id"), task.get("thread")) if key}
+    reused = (project.get("community", {}).get("coordinator") in contexts or any(
+        other != tid and (t.get("agent_id") in contexts or t.get("thread") in contexts)
+        for other, t in tasks.items()))
+    if (reused or task.get("live") or task.get("read_posts") or task.get("posted")
+            or task.get("continuation") or task.get("fork_context") is True
+            or job.get("messages") or job.get("parents") or job.get("follow_up")):
+        return dict(status="discussion", reason="有讨论入口、前序意见或上下文复用记录，仅作有出处的讨论意见")
+    if (task.get("backend") == "desktop" and task.get("status") == "complete" and task.get("valid")
+            and task.get("role") == review["role"] and task.get("version") == review.get("version")
+            and task.get("native_phase") == "closed" and task.get("fork_context") is False
+            and task.get("thread") and task["thread"] == task.get("agent_id")
+            and task.get("spawn_receipt") and task.get("result_binding")
+            and task.get("tool_policy") == "instructed_no_tools"):
+        return dict(status="separate_context", reason="记录显示另开上下文且要求禁用工具，未核实底层访问隔离或判断独立性")
+    return unknown
+
+
 def snapshot(lead, *, project=None):
     """Return detached JSON data for the given lead version's selection record."""
     version = lead["version"]
     grades = _grades(lead)
     reviews = _current(lead.get("reviews", []), version)
     external = _current(lead.get("external", []), version)
+    # Preserve the original legacy snapshot. In the community workflow all
+    # opinions remain traceable, including those not established as independent.
+    community = "community" in (project or {}) or "submissions" in lead
+    details = {}
+    if community:
+        details["reviews"] = reviews
+        details["independence"] = {r["task"]: independence(project, r) for r in reviews}
+        details["submissions"] = sorted(lead.get("submissions", {}))
+        details["neutralization"] = lead.get("neutralization")
     return deepcopy({
+        **details,
         "id": lead["id"],
         "version": version,
         "title": lead["title"],
@@ -53,7 +90,7 @@ def snapshot(lead, *, project=None):
             {"task": g["task"], "used_human_examples": bool(g.get("calibration")),
              "source": g.get("calibration")} for g in grades
         ],
-        "independent_reviews": reviews,
+        "independent_reviews": [] if community else reviews,
         "external": external,
         "prior_issues": revisions.prior(lead),
         "related_holds": revisions.human_restrictions(project, lead) if project is not None else [],
@@ -131,6 +168,10 @@ def record_audit(store, pid, lid, version, payload):
         reviews = {r["task"]: r for r in _current(lead.get("reviews", []), version)
                    if r["role"] != "mock-grader"}
         require(all(t in reviews for t in tasks), "复查须引用本版本的独立核查任务")
+        if "community" in project:
+            relevant = {r["task"]: r for r in _current(lead["reviews"], version)}
+            require(all(t in relevant and independence(project, relevant[t])["status"] != "discussion"
+                        for t in [*screening, *tasks]), "讨论意见不能计入盲评或受控复查")
         record = dict(lead=lid, version=version, at=now(), cohort=cohort, selection_reason=reason,
                       screening_tasks=[g["task"] for g in grades], review_tasks=list(tasks))
         lead.setdefault("selection_audits", []).append(record)

@@ -74,4 +74,6 @@ python3 -m venv .venv
 
 ## 选择独立工作模型
 
-桌面子代理和本机命令行的可用模型可能不同。`codex debug models --bundled` 可核对 CLI 内置的模型名，账户权限还需以实际回执为准。`hh doctor` 不会消费模型额度。只有在研究者授权的调查中，才用 `hh run … --execute` 实际派工。若 CLI 报模型不受支持，保留失败记录，按研究者允许的模型范围重新选择。独立验收者须单独记录，不能以其他型号的工作回执代替。
+普通委托使用 [Desktop 原生派工](desktop.md)。宿主须向协调者提供子代理工具、JS 编排和本地命令能力，使用当前客户端授权。`hh doctor` 只检查本地文件与账本，`codex_on_path=false` 不会阻止原生使用。`codex debug models --bundled` 只列出 CLI 内置清单，不能据此限制 Desktop 选型。
+
+单独技能使用 Python 安装器即可。上面的 `codex plugin marketplace` 命令只用于另一种可选的插件注册途径。无论通过哪个入口安装，均先核对 [SKILL.md](../skills/hunchhive/SKILL.md) 中固定的驱动摘要。可以请 Desktop 做一次只用公共材料、明确允许原生子代理的短委托，检查工作台实际显示的后端、请求型号和完成状态。
