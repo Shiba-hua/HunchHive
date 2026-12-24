@@ -349,6 +349,87 @@ class CommunityTests(unittest.TestCase):
         self.s.invalidate(self.pid, other, "withdrawn", "test")
         self.assertFalse(community.prior_public(self.s, self.project(), stamp, quote, [other]))
 
+    def test_verbatim_public_table_does_not_revoke_earlier_material_or_break_succession(self):
+        for x in (self.a, self.b, self.c):
+            self.assertEqual(self.finish(x)["status"], "complete")
+        other = self.s.new(
+            "Other",
+            dict(max_workers=3, max_calls=8, max_minutes=4),
+            {},
+            opening=dict(title="Other", deliverable="test"),
+        )["id"]
+        for count, mode in enumerate(["prefix", "verbatim", "host", "other", "unmasked"]):
+            tab = f"ID observed predicted\nR1 1 {count}\nR2 0 1\n"
+            sid = self.s.source(
+                self.pid,
+                dict(
+                    name=mode,
+                    kind="raw",
+                    uri="urn:table:" + mode,
+                    version="1",
+                    license="fixture",
+                    verification="fixture",
+                    access="public",
+                    status="active",
+                    transformation="index",
+                ),
+                ("raw for " + mode).encode(),
+                view=tab.encode(),
+                masked=mode != "unmasked",
+            )["id"]
+            first, second = [self.start(200 + count * 2 + j, dict(sources=[sid])) for j in range(2)]
+            msg = (sid + "\n" if mode == "prefix" else "") + tab.strip()
+            if mode == "other":
+                self.s.post(other, body=msg, title="a quote")
+            elif mode == "host":
+                self.s.post(self.pid, body=msg, title=sid, sources=[sid])
+            else:
+                self.member(first, "post", dict(title=sid, body=msg))
+            self.assertTrue(self.member(second, "read", "M001"))
+            self.assertEqual(self.member(second, "source", sid)["text"], tab.strip())
+            self.assertTrue(self.member(second, "submit", dict(title="Observation", body=sid + " compare")))
+            self.assertEqual(self.finish(first, summary=tab.strip())["status"], "complete")
+            self.assertEqual(self.finish(second)["status"], "complete")
+            self.s.pause(self.pid)
+            self.s.resume(self.pid)
+            for job in (dict(sources=[sid]), {}):
+                self.assertTrue(desktop.preview(self.s, self.pid, job)["prompt"])
+            if mode != "unmasked":
+                preview = desktop.preview(self.s, self.pid, dict(role="observer", sources=[sid]))
+                self.assertEqual(json.loads(preview["prompt"].rsplit("\n\n", 1)[1])["material"], tab.strip())
+        self.assertEqual(self.s.verify()["integrity"], "ok")
+
+    def test_late_public_document_can_still_be_cited_after_private_discussion(self):
+        m = self.member(self.a, "submit", dict(title="Check", body="S001 first observation"))
+        self.assertEqual(self.finish(self.a)["status"], "complete")
+        quote = "independently public measurement outside original packet"
+        sid = self.s.source(
+            self.pid,
+            dict(
+                name="additional",
+                uri="urn:additional",
+                kind="record",
+                version="1",
+                license="fixture",
+                access="public",
+                verification="fixture",
+                status="active",
+            ),
+            ("Appendix A: " + quote).encode(),
+        )["id"]
+        self.s.post(self.pid, title="supplement", body="a new reference", sources=[sid])
+        self.assertIn(quote, self.member(self.b, "source", sid)["text"])
+        self.member(self.b, "send", dict(to="host", body=quote))
+        self.assertTrue(community.host(self.s, self.pid))
+        self.assertEqual(self.finish(self.b)["status"], "complete")
+        res = screening.screen(
+            self.s, self.pid, m["id"], dict(decision="hold", reason=sid + " Appendix A: " + quote)
+        )
+        self.assertEqual(res["decision"], "hold")
+        self.s.invalidate(self.pid, sid, "withdrawn", "source withdrawn")
+        with self.assertRaisesRegex(ValueError, "私信"):
+            screening.screen(self.s, self.pid, m["id"], dict(decision="hold", reason=sid + " " + quote))
+
     def test_reject_invitation_keep_sources_post_and_submit(self):
         m = community.host(self.s, self.pid, self.a["task"], "Please pursue a different direction")
         self.member(self.a, "reply", dict(mail=m["mail"], decision="decline", body="I will continue my line"))

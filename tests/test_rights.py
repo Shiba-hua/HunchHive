@@ -179,6 +179,33 @@ class RightsTests(unittest.TestCase):
             sid = self.add("row" + str(i), view=content, masked=True, pid=self.b)
             self.denied(self.preview, sid, self.b)
 
+    def test_observer_quote_does_not_taint_an_already_archived_source(self):
+        record="one observation in a one-line file"
+        sid=self.add("original-rows",view=record.encode(),masked=True)
+        answer=dict(summary="as observed",observations=[dict(locator="line 1",text=record,interest=3)])
+        response=dict(status="complete",requested_model="fixture",result=answer,thread="unit-observer")
+        result=dispatch.run(self.hive,self.a,dict(role="observer",model="fixture",sources=[sid]),
+                            invoke=lambda *a,**kw:response)
+        self.assertEqual(result["status"],"complete")
+        self.assertIn(record,self.preview(sid))
+        self.hive.post(self.b,record)
+        self.assertTrue(rights.require_measurement(self.hive,self.a,[sid]))
+        copy=self.hive.share(self.a,self.b,sid)["id"]
+        self.assertIn(record,self.preview(copy,self.b))
+        self.hive.invalidate(self.a,sid,"withdrawn","source retracted")
+        self.denied(self.preview,copy,self.b)
+        self.denied(rights.require_measurement,self.hive,self.a,[sid])
+
+    def test_earlier_records_survive_later_discussion_but_reversed_order_does_not(self):
+        sid=self.add("original",raw=b"primary reading")
+        self.hive.post(self.b,"primary reading")
+        self.assertTrue(rights.require_measurement(self.hive,self.a,[sid]))
+        self.hive.post(self.a,"other comments")
+        late=self.add("late",raw=b"other comments",pid=self.b)
+        self.denied(rights.require_measurement,self.hive,self.b,[late])
+        other=self.add("new-doc",raw=b"new",view=b"other comments",pid=self.b,masked=True)
+        self.denied(self.preview,other,self.b)
+
     def test_tool_input_code_and_independent_check_are_distinct(self):
         program = self.add("program", kind="code")
         target = self.add("data", kind="raw", view=b"input-view")

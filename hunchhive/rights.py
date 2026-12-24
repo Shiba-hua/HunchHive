@@ -193,8 +193,8 @@ class Index:
                     for k in self.related(self.items[sid])), "程序或核验材料的类型与已有记录冲突")
         require(not (program & targets or control & targets or self.related(item) & parents),
                 "程序、独立检验、原始输入与产物不能互为副本，核验和输入须相互独立")
-        known = set(_workflow_hashes(self.projects))
-        require(all(known.isdisjoint(_hashes(self.items[k])) for k in parents - {code}),
+        require(all(_hashes(self.items[k]).isdisjoint(_workflow_hashes(
+                    self.projects, before=self.items[k].get("at"))) for k in parents - {code}),
                 "工作记录、反馈或评分不能作为工具输入或核验凭据")
 
     def register(self, p, item, authorization, human):
@@ -225,11 +225,23 @@ def _scope(pid, item):
     return digest([pid, *(item[k] for k in ("uri", "version", "raw", "view", "kind", "masked", "access"))])
 
 
-def _workflow_hashes(projects):
-    """Known whole workflow artifacts, including structured answers and discussion text."""
+def _workflow_hashes(projects, *, before=None):
+    """Known artifacts at the time of registration.
+
+    Copying an existing record into a post/review does not change its origin.
+    Conversely, posting an observation then registering the bytes as an
+    original is circular. Missing or tied timestamps fail closed. Other
+    gates (permissions, aliases, withdrawal) always examine the full ledger.
+    """
+    def already_known(stamp):
+        return not before or not stamp or stamp <= before
+
     for p in projects:
         for task in p["tasks"].values():
-            yield task.get("prompt")
+            if already_known(task.get("started_at")):
+                yield task.get("prompt")
+            if not already_known(task.get("updated_at")):
+                continue
             yield task.get("receipt")
             if task.get("answer"):
                 yield digest(task["answer"])
@@ -241,15 +253,21 @@ def _workflow_hashes(projects):
                     if field in task["answer"]:
                         yield sha(task["answer"][field].strip().encode())
         for note in p["messages"]:
-            yield sha(note["body"].strip().encode())
+            if already_known(note.get("at")):
+                yield sha(note["body"].strip().encode())
         for lead in p["leads"].values():
             for version in [lead, *lead.get("history", [])]:
                 for field in ("reviews", "grades", "external", "decisions", "appraisals"):
                     for entry in version.get(field, []):
+                        stamp = entry.get("at") or p["tasks"].get(entry.get("task"),{}).get("updated_at")
+                        if not already_known(stamp):
+                            continue
                         yield digest(entry)
                         for k in ("summary", "text", "reason", "rationale"):
                             if isinstance(entry.get(k), str):
                                 yield sha(entry[k].strip().encode())
+                if not already_known(version.get("at")):
+                    continue
                 for field in ("claim", "title"):
                     if version.get(field):
                         yield sha(version[field].strip().encode())
@@ -291,7 +309,8 @@ def require_direct(store, p, src, *, index=None):
             except (ValueError, RecursionError):
                 continue
             keys.add(digest(obj))
-    require(keys.isdisjoint(_workflow_hashes(index.projects)), "工作记录、反馈或评分不能作为初读材料")
+    require(keys.isdisjoint(_workflow_hashes(index.projects, before=src.get("at"))),
+            "工作记录、反馈或评分不能作为初读材料")
 
 
 def propagate(store, db, src, status, reason):
@@ -362,7 +381,7 @@ def require_measurement(store, pid, sources, *, index=None):
     if index is None:
         with store.transaction(False) as db:
             index = Index(db)
-    forbidden = set(_workflow_hashes(index.projects))
+    forbidden = {}
     inspected = set()
     for sid in sources:
         src = index.items.get(sid)
@@ -383,12 +402,15 @@ def require_measurement(store, pid, sources, *, index=None):
                 string(item.get("transformation"), "复测投影须注明逐行转换方法及映射")
                 require(any(index.items[parent]["kind"] in RECORDS for parent in item["parents"]),
                         "逐行投影须关联原始输入")
+            stamp = item.get("at")
+            if stamp not in forbidden:
+                forbidden[stamp] = set(_workflow_hashes(index.projects, before=stamp))
             for blob in (item["raw"], item["view"]):
-                if blob in inspected:
+                if (blob, stamp) in inspected:
                     continue
                 keys = _canonical_keys(store.load(blob))
-                require(keys.isdisjoint(forbidden), "工作记录、反馈、答案或评分不能用于独立复测")
-                inspected.add(blob)
+                require(keys.isdisjoint(forbidden[stamp]), "工作记录、反馈、答案或评分不能用于独立复测")
+                inspected.add((blob, stamp))
     return True
 
 

@@ -247,20 +247,22 @@ def prior_public(store, p, at, body, permitted):
     value = _compact(body)
     if not value:
         return False
+    permitted = set(permitted)
     for message in p["messages"]:
-        if (
-            message["at"] < at
-            and _public(p, message)
-            and any(value in _compact(message.get(k, "")) for k in ("title", "body"))
-        ):
+        if not (message["at"] < at and _public(p, message)):
+            continue
+        # A coordinator can publish a new reference after the original
+        # submitter has left. Their frozen packet remains unchanged.
+        permitted.update(message["sources"])
+        if any(value in _compact(message.get(k, "")) for k in ("title", "body")):
             return True
-    for sid in sorted(set(permitted)):
+    for sid in sorted(permitted):
         src = p["sources"].get(sid)
         if (
             not src
             or src["status"] != "active"
             or src["access"] != "public"
-            or src["at"] >= at
+            or max(src["at"], src.get("shared_at", src["at"])) >= at
             or src["view"] not in p["blobs"]
         ):
             continue
